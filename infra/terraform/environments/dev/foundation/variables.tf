@@ -65,6 +65,12 @@ variable "system_node_count" {
   }
 }
 
+variable "loadgen_instance_types" {
+  description = "Benchmark load generator node (Perf Analyzer only), 8 vCPU / 16 GiB, on-demand, 0-1 node."
+  type        = list(string)
+  default     = ["c6i.2xlarge", "c7i.2xlarge", "c5.2xlarge"]
+}
+
 variable "gpu_instance_type" {
   type    = string
   default = "g6.xlarge" # 1x NVIDIA L4 24 GB, 4 vCPU, 16 GiB
@@ -102,7 +108,7 @@ variable "mlflow_service_account" {
 }
 
 variable "gpu_runner_service_account" {
-  description = "Namespace/service account of the ARC GPU runner that builds TensorRT engines and pushes images to ECR."
+  description = "Namespace/service account of the release Job that builds the TensorRT Engine + Serving image and pushes it to ECR."
   type        = object({ namespace = string, name = string })
   default = {
     namespace = "arc-runners"
@@ -114,7 +120,7 @@ variable "gpu_runner_service_account" {
 
 variable "ecr_repositories" {
   type    = list(string)
-  default = ["resnet18-triton"]
+  default = ["resnet18-triton", "model-portal"]
 }
 
 variable "ecr_keep_last_images" {
@@ -143,4 +149,25 @@ variable "budget_alert_emails" {
 variable "addon_versions" {
   description = "Pinned EKS add-on versions. Bump deliberately (aws eks describe-addon-versions) and review the plan."
   type        = map(string)
+}
+
+variable "github_repository" {
+  description = "Repository whose GitHub Actions (on main) may run releases, as owner/name."
+  type        = string
+  default     = "YouttyLe-DSAI/AIO-MLOPS-Apollo"
+}
+
+variable "github_repository_ids" {
+  description = "Numeric owner/repository IDs; the repository uses immutable OIDC subjects (see modules/github-actions-role)."
+  type = object({
+    owner      = number
+    repository = number
+  })
+  default = null
+}
+
+variable "release_namespace" {
+  description = "Kubernetes namespace where release Jobs run; the GitHub Actions role may only edit this namespace."
+  type        = string
+  default     = "release"
 }

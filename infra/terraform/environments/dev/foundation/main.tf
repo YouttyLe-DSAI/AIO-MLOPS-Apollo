@@ -26,6 +26,15 @@ module "eks" {
   subnet_ids                   = module.vpc.public_subnet_ids
   endpoint_public_access_cidrs = var.cluster_endpoint_public_cidrs
   admin_principal_arns         = var.cluster_admin_principal_arns
+
+  # GitHub Actions release workflow: create/watch Jobs in the release namespace only.
+  namespaced_access = {
+    github-release = {
+      principal_arn = module.github_release_role.role_arn
+      policy        = "AmazonEKSEditPolicy"
+      namespaces    = [var.release_namespace]
+    }
+  }
 }
 
 # Needed before any node can become Ready.
@@ -82,9 +91,51 @@ module "node_group_gpu" {
   labels = {
     role                     = "gpu"
     "nvidia.com/gpu.present" = "true" # matched by the NVIDIA device plugin's node affinity
+    # Cluster Autoscaler's AWS GPU label: a node carrying it counts as "still starting" until the device
+    # plugin advertises nvidia.com/gpu, instead of "cannot fit the pod", so a pending GPU pod does not
+    # make the autoscaler launch a second L4 (seen on 2026-11-20: two nodes for one pod).
+    "k8s.amazonaws.com/accelerator" = "nvidia-l4"
   }
   taints = [{ key = "nvidia.com/gpu", value = "true", effect = "NO_SCHEDULE" }]
   tags   = local.tags
+
+  # Cluster Autoscaler starts this group from 0 when a pod asks for nvidia.com/gpu (and stops it when idle);
+  # these hints describe a node of the group while none is running.
+  autoscaler_node_template = {
+    labels    = { role = "gpu", "nvidia.com/gpu.present" = "true", "k8s.amazonaws.com/accelerator" = "nvidia-l4" }
+    taints    = { "nvidia.com/gpu" = "true:NoSchedule" }
+    resources = { "nvidia.com/gpu" = "1" }
+  }
+
+  depends_on = [module.addons_core]
+}
+
+# Benchmark load generator (Perf Analyzer) only. It used to share the 8 GiB system nodes with MLflow,
+# Postgres and Argo CD: at concurrency 32 x batch 1 its memory took a whole system node down on
+# 2026-11-21. Started from 0 by Cluster Autoscaler when a Benchmark Job is pending, removed when idle.
+# Same AZ as the system nodes, because the Job mounts the EBS-backed CIFAR-10 cache (PVC benchmark-cache).
+# On-demand for the same reason as the L4: a spot interruption would void a 25-minute measurement.
+module "node_group_loadgen" {
+  source = "../../../modules/eks-node-group"
+
+  cluster_name   = module.eks.name
+  name           = "loadgen"
+  subnet_ids     = [module.vpc.public_subnet_ids_by_az[var.system_node_az]]
+  ami_type       = "AL2023_x86_64_STANDARD"
+  capacity_type  = "ON_DEMAND"
+  instance_types = var.loadgen_instance_types
+  min_size       = 0
+  desired_size   = 0
+  max_size       = 1
+  disk_size_gb   = 50 # tritonserver:26.09-py3-sdk is 8.4 GB
+  labels         = { role = "loadgen" }
+  taints         = [{ key = "apollo/loadgen", value = "true", effect = "NO_SCHEDULE" }]
+  tags           = local.tags
+
+  autoscaler_node_template = {
+    labels = { role = "loadgen" }
+    taints = { "apollo/loadgen" = "true:NoSchedule" }
+  }
 
   depends_on = [module.addons_core]
 }
