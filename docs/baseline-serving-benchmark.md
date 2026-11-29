@@ -33,3 +33,9 @@ python scripts/report_apollo_benchmark.py --root .
 ```
 
 Producer EKS ghi `hardware.gpu.modelName`, reader workstation dùng `hardware.gpus[].name`. Script ánh xạ metadata chỉ trong bộ nhớ để report hiển thị đúng GPU; không ghi đè `metadata.json` gốc. CPU model không được ghi nhận và được hiển thị là `not recorded`, không suy đoán từ tên node.
+
+Trước khi tạo bảng/biểu đồ, script kiểm tra mọi raw file bằng `raw-files-sha256.json`. Nếu raw CSV hay metadata thay đổi, việc tạo report sẽ dừng trước khi ghi output; cờ hoàn tất trong `verification.json` không thay thế kiểm tra này.
+
+Các headline dùng cùng aggregate từ CSV đã xác minh với bảng/biểu đồ; Smoke test đọc từ raw file đã kiểm tra, thay vì lấy lại số trong receipt có thể đã cũ. `.gitattributes` giữ nguyên bytes của `results/`, kể cả khi Git được cấu hình `core.autocrlf=true`.
+
+Manifest phải bao phủ đúng toàn bộ raw inventory và có đủ CSV/metadata/Smoke test dùng làm đầu vào. CI chạy lại kiểm tra checksum khi dữ liệu, manifest, receipt hoặc `.gitattributes` thay đổi. Trong gói portable không có Git index, test vẫn kiểm tra raw bytes và bỏ qua riêng bước mô phỏng checkout của Git.

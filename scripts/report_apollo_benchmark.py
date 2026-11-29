@@ -2,7 +2,9 @@
 from pathlib import Path
 from dataclasses import replace
 import csv,json,copy,argparse
-from serving.report import load_run,Report,write_report
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.baseline.evidence import verify_manifest
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--root',type=Path,default=Path.cwd(),help='Apollo checkout containing results/apollo-benchmark')
 args=parser.parse_args()
@@ -11,6 +13,12 @@ receipt=json.loads((root/'results/apollo-benchmark/verification.json').read_text
 if not receipt['all_checks_passed']:
  raise RuntimeError('Benchmark verification is incomplete; see verification.json')
 folder=root/receipt['downloaded_run_dir']
+checksums=json.loads((root/'results/apollo-benchmark/raw-files-sha256.json').read_text())
+inventory={path.relative_to(folder).as_posix() for path in folder.rglob('*') if path.is_file()}
+if inventory != set(checksums) or not {'benchmark.csv','metadata.json','smoke_test.json'} <= set(checksums):
+ raise ValueError('Benchmark checksum inventory is incomplete or has unexpected entries')
+verify_manifest(folder,checksums)
+from serving.report import load_run,Report,write_report
 run=load_run(folder)
 run=replace(run,metadata=copy.deepcopy(run.metadata))
 # The EKS producer uses hardware.gpu, while the workstation reader uses hardware.gpus.
@@ -22,11 +30,12 @@ if not hardware.get('gpus') and hardware.get('gpu',{}).get('modelName'):
  hardware['cpu_model']=hardware.get('cpu_model') or 'not recorded'
 report=Report(runs=[run],metrics=run.metrics)
 out=root/'results/apollo-benchmark/report'
-write_report(report,out)
-points=receipt['points']
+points=run.rows
 best=max(points,key=lambda p:p['images_per_s_mean'])
 base=next(p for p in points if p['concurrency']==1 and p['batch_size']==1)
-smoke=receipt['smoke'];gpu=receipt.get('gpu') or {}
+smoke=json.loads((folder/'smoke_test.json').read_text());gpu=hardware.get('gpu') or {}
+max_cv=max(100 * point['images_per_s_std'] / point['images_per_s_mean'] for point in points)
+write_report(report,out)
 intro=f'''# Baseline FP32 — Release và Benchmark
 
 Model version: **resnet18-cifar10 v2**, `resnet18-baseline-fp32-v1`.
@@ -46,8 +55,8 @@ Model version: **resnet18-cifar10 v2**, `resnet18-baseline-fp32-v1`.
 | Throughput cao nhất (mean 3 lần đo) | {best['images_per_s_mean']:,.1f} ảnh/s tại concurrency {best['concurrency']}, batch {best['batch_size']} |
 | P95 tại concurrency 1, batch 1 (mean) | {base['p95_latency_ms_mean']:.4f} ms |
 | Ma trận | {len(points)}/12 điểm, 1 warm-up + 3 lần đo mỗi điểm |
-| CV throughput lớn nhất | {receipt['max_throughput_cv_pct']:.3f}% |
-| Metadata | `{receipt['metadata_status']}` |
+| CV throughput lớn nhất | {max_cv:.3f}% |
+| Metadata | `{run.status}` |
 
 ## Điều kiện đo và truy vết
 

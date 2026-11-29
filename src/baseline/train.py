@@ -5,6 +5,9 @@ import os
 import platform
 import subprocess
 import time
+import tempfile
+import uuid
+import shutil
 from pathlib import Path
 
 import mlflow
@@ -13,12 +16,63 @@ import torchvision
 import yaml
 
 from .common import build_model, config, evaluate, loader, prepare, seed_all, setup, sha256, write_json
+from .evidence import LEGACY_LAST_SHA256, LEGACY_BEST_SHA256
 
 
 def atomic_save(value, path):
     temp = path.with_suffix(".tmp")
     torch.save(value, temp)
     temp.replace(path)
+
+
+def recover_history(path, start):
+    with path.open() as stream:
+        reader = csv.DictReader(stream)
+        fields = reader.fieldnames
+        rows = list(reader)
+    history = [row for row in rows if int(row['epoch']) <= start]
+    if [int(row['epoch']) for row in history] != list(range(1, start + 1)):
+        raise ValueError('Resume history does not match checkpoint epochs')
+    if rows == history:
+        return
+    # An interruption while trimming must preserve the previous complete file.
+    with tempfile.NamedTemporaryFile(mode='w', newline='', dir=path.parent,
+                                     prefix='.history-', delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            writer = csv.DictWriter(stream, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(history)
+            stream.flush()
+            os.fsync(stream.fileno())
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def record_download_provenance(c, out, manifest, resume_epoch=None):
+    receipt = Path(c['data_root']) / 'download_provenance.json'
+    if not receipt.exists():
+        return
+    details = json.loads(receipt.read_text())
+    archive = receipt.parent / 'cifar-10-python.tar.gz'
+    if details['md5'] != manifest['archive_md5'] or sha256(archive) != details['sha256']:
+        raise ValueError('Download provenance does not match the prepared dataset archive')
+    initial = out / 'download_provenance.json'
+    if initial.exists() and initial.read_bytes() == receipt.read_bytes():
+        return initial.name
+    if resume_epoch is not None:
+        target = out / f'download_provenance_resume_epoch{resume_epoch}_{sha256(receipt)[:12]}.json'
+    else:
+        if initial.exists():
+            raise FileExistsError('Refusing to replace the original download provenance')
+        target = initial
+    shutil.copyfile(receipt, target)
+    return target.name
 
 
 def train(c, resume=None):
@@ -42,6 +96,7 @@ def train(c, resume=None):
     optimizer = torch.optim.SGD(model.parameters(), lr=c["lr"], momentum=c["momentum"], weight_decay=c["weight_decay"])
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=c["epochs"])
     start, best, best_epoch = 0, -1.0, 0
+    trajectory_id = uuid.uuid4().hex
     if resume:
         state = torch.load(resume, map_location="cpu", weights_only=True)
         # These settings define the trajectory. Data/output locations may move.
@@ -56,25 +111,28 @@ def train(c, resume=None):
         start, best, best_epoch = state["epoch"], state["best_accuracy"], state["best_epoch"]
         if not (out / "best.pt").exists():
             raise ValueError("Resume requires best.pt in the output directory")
+        best_digest = state.get('best_checkpoint_sha256')
+        if best_digest is None and sha256(resume) == LEGACY_LAST_SHA256:
+            best_digest = LEGACY_BEST_SHA256
+        if best_digest is not None and sha256(out / 'best.pt') != best_digest:
+            previous = out / '.best.previous.pt'
+            if previous.exists() and sha256(previous) == best_digest:
+                previous.replace(out / 'best.pt')
+        if best_digest is None or sha256(out / 'best.pt') != best_digest:
+            raise ValueError('Resume best checkpoint is not bound to this trajectory')
+        trajectory_id = state.get('trajectory_id', trajectory_id)
         history_path = out / "history.csv"
         if not history_path.exists():
             raise ValueError("Resume requires history.csv in the output directory")
-        with history_path.open() as f:
-            reader = csv.DictReader(f)
-            fields = reader.fieldnames
-            history = [row for row in reader if int(row["epoch"]) <= start]
-        if [int(row["epoch"]) for row in history] != list(range(1, start + 1)):
-            raise ValueError("Resume history does not match checkpoint epochs")
-        # Discard a row written just before an interrupted checkpoint commit.
-        with history_path.open("w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=fields)
-            writer.writeheader()
-            writer.writerows(history)
+        recover_history(history_path, start)
     # Validate resume before replacing any provenance from the original run.
+    env['download_provenance_file'] = record_download_provenance(c, out, manifest, start if resume else None)
     (out / "config.yaml").write_text(yaml.safe_dump(c, sort_keys=False))
     write_json(out / "dataset_manifest.json", manifest)
-    write_json(out / (f"environment_resume_epoch{start}.json" if resume else "environment.json"), env)
-    (out / (f"requirements_resume_epoch{start}.lock.txt" if resume else "requirements.lock.txt")).write_text(
+    environment_file = f'environment_resume_epoch{start}.json' if resume else 'environment.json'
+    write_json(out / environment_file, env)
+    requirements_file = f'requirements_resume_epoch{start}.lock.txt' if resume else 'requirements.lock.txt'
+    (out / requirements_file).write_text(
         subprocess.check_output([os.sys.executable, "-m", "pip", "freeze"], text=True))
     tracking_uri = os.getenv("MLFLOW_TRACKING_URI", Path("mlruns").resolve().as_uri())
     mlflow.set_tracking_uri(tracking_uri)
@@ -113,7 +171,7 @@ def train(c, resume=None):
                 best, best_epoch = val["top1_accuracy"], epoch + 1
             state = {"epoch": epoch + 1, "model": model.state_dict(), "optimizer": optimizer.state_dict(),
                      "scheduler": scheduler.state_dict(), "best_accuracy": best, "best_epoch": best_epoch,
-                     "config": c, "manifest_sha256": env["manifest_sha256"]}
+                     "config": c, "manifest_sha256": env["manifest_sha256"], 'trajectory_id': trajectory_id}
             row = {"epoch": epoch + 1, "lr": lr, "train_loss": loss_sum / count, "train_accuracy": correct / count,
                    "val_loss": val["loss"], "val_accuracy": val["top1_accuracy"], "epoch_seconds": time.monotonic() - tick}
             with history_path.open("a", newline="") as f:
@@ -123,8 +181,14 @@ def train(c, resume=None):
                 writer.writerow(row)
             mlflow.log_metrics({k: v for k, v in row.items() if k != "epoch"}, step=epoch + 1)
             if improved:
+                if (out / 'best.pt').exists():
+                    previous_temp = out / '.best.previous.tmp'
+                    shutil.copyfile(out / 'best.pt', previous_temp)
+                    previous_temp.replace(out / '.best.previous.pt')
                 atomic_save(state, out / "best.pt")
+            state['best_checkpoint_sha256'] = sha256(out / 'best.pt')
             atomic_save(state, out / "last.pt")
+            (out / '.best.previous.pt').unlink(missing_ok=True)
             print(json.dumps(row), flush=True)
         state = torch.load(out / "best.pt", map_location="cpu", weights_only=True)
         model.load_state_dict(state["model"])
@@ -139,12 +203,16 @@ def train(c, resume=None):
                    "parameters": sum(p.numel() for p in model.parameters()),
                    "fp32_weights_bytes": sum(p.numel() * p.element_size() for p in model.state_dict().values()),
                    "training_seconds_this_invocation": time.monotonic() - started,
+                   'environment_file': environment_file, 'requirements_file': requirements_file,
+                   'invocation_start_epoch': start,
                    "peak_cuda_memory_bytes": torch.cuda.max_memory_allocated() if c["device"] == "cuda" else 0,
                    "peak_cuda_reserved_bytes": torch.cuda.max_memory_reserved() if c["device"] == "cuda" else 0,
                    "mlflow_run_id": run.info.run_id, "checkpoint_sha256": sha256(out / "best.pt")}
         write_json(out / "summary.json", summary)
         mlflow.log_metrics({"test_accuracy": summary["test_accuracy"], "test_loss": summary["test_loss"], "best_val_accuracy": best})
-        for filename in ["config.yaml", "dataset_manifest.json", "environment.json", "requirements.lock.txt", "history.csv", "test_metrics.json", "test_predictions.csv", "summary.json", "best.pt"]:
+        filenames = {"config.yaml", "dataset_manifest.json", "environment.json", "requirements.lock.txt", "history.csv", "test_metrics.json", "test_predictions.csv", "summary.json", "best.pt", environment_file, requirements_file}
+        filenames.update(path.name for path in out.glob('download_provenance*.json'))
+        for filename in sorted(filenames):
             mlflow.log_artifact(str(out / filename))
         print(json.dumps(summary), flush=True)
 

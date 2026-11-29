@@ -2,12 +2,20 @@
 import argparse
 import json
 import os
+import re
 
 # Required before CUDA initialization for deterministic FP32 matrix operations.
 os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
 import torch
 from src.baseline.common import build_model, config, loader, prepare, setup, write_json
+
+
+def execution_evidence(execution_gpu, target_gpu):
+    actual_4090 = re.search(r'\bRTX\s+4090\b', execution_gpu, re.IGNORECASE) is not None
+    note = ('Measured on RTX 4090; this short resource check does not measure full training quality or speed.'
+            if actual_4090 else f'Allocator budget only; {execution_gpu} does not emulate {target_gpu} performance or kernel memory requirements.')
+    return {'actual_rtx4090_tested': actual_4090, 'note': note}
 
 
 if __name__ == "__main__":
@@ -49,8 +57,8 @@ if __name__ == "__main__":
               "workers": c["workers"], "threads": c["threads"], "precision": "FP32", "tf32": False,
               "peak_cuda_allocated_bytes": torch.cuda.max_memory_allocated(),
               "peak_cuda_reserved_bytes": torch.cuda.max_memory_reserved(),
-              "torch": torch.__version__, "actual_rtx4090_tested": False,
-              "note": "Allocator budget only; H100 does not emulate RTX 4090 speed or CUDA kernel memory requirements."}
+              "torch": torch.__version__,
+              **execution_evidence(torch.cuda.get_device_name(), c['target_gpu'])}
     assert result["peak_cuda_reserved_bytes"] <= result["cuda_allocator_limit_bytes"]
     write_json(args.output, result)
     print(json.dumps(result), flush=True)

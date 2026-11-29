@@ -2,9 +2,9 @@ name: Baseline contract
 on:
   push:
     branches: [main]
-    paths: ['src/baseline/**', 'tests/**', 'scripts/import_mlflow.py', 'requirements-training.txt', '.github/workflows/baseline-tests.yaml']
+    paths: ['src/baseline/**', 'tests/**', 'scripts/*.py', 'requirements-training.txt', '.gitattributes', 'results/apollo-benchmark/**', '.github/workflows/baseline-tests.yaml']
   pull_request:
-    paths: ['src/baseline/**', 'tests/**', 'scripts/import_mlflow.py', 'requirements-training.txt', '.github/workflows/baseline-tests.yaml']
+    paths: ['src/baseline/**', 'tests/**', 'scripts/*.py', 'requirements-training.txt', '.gitattributes', 'results/apollo-benchmark/**', '.github/workflows/baseline-tests.yaml']
 permissions:
   contents: read
 jobs:
