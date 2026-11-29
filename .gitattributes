@@ -1,0 +1,4 @@
+# Evaluation outputs and registration receipts are generated evidence.
+results/** linguist-generated=true
+# Preserve the exact bytes used by evidence checksums, including original CRLF CSVs.
+results/** -text
