@@ -1,6 +1,6 @@
 # Đối chiếu kế hoạch và hướng dẫn kiểm tra
 
-Cập nhật 22/11/2026. Người viết: Tuấn (PM, Integration & Release).
+Viết ngày 22/11/2026, cập nhật 15/12/2026 (baseline v2 đã đăng ký và benchmark). Người viết: Tuấn (PM, Integration & Release).
 
 Tài liệu này dành cho cả nhóm, nhằm trả lời ba câu hỏi trước khi bàn giao:
 
@@ -16,7 +16,7 @@ Luồng chi tiết của nền tảng nằm ở [`platform-workflow.md`](platfor
 
 | Dịch vụ | Địa chỉ | Tài khoản |
 | --- | --- | --- |
-| Repo Apollo (public) | https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo | Hoàng, Mạnh đã có quyền ghi. **Nam chưa được mời** (Tuấn mời) |
+| Repo Apollo (public) | https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo | Hoàng, Mạnh, Nam có quyền ghi |
 | Repo serving (private) | https://github.com/dauvannam1804/aio-mlops-serving | Nam (owner) |
 | Repo GitOps (private) | `YouttyLe-DSAI/AIO-MLOPS-Apollo-gitops` | Hiện chỉ Tuấn có quyền |
 | MLflow | https://mlflow.3-39-32-158.sslip.io | Mỗi người một tài khoản: `hoang`, `manh`, `nam` |
@@ -41,16 +41,16 @@ Mật khẩu ban đầu Tuấn gửi qua tin nhắn. Sau lần đăng nhập đ�
 
 Phần nền tảng **đã chạy trọn một vòng**. Một Model version đi từ MLflow qua TensorRT Engine, lên Triton trên GPU L4, được benchmark, rồi kết quả quay về MLflow và hiện trên Portal. Mọi bước đều bấm được trên Portal và truy vết được qua GitHub Actions, Git và MLflow. Ma trận benchmark mới nhất có đủ 12/12 điểm.
 
-Nhưng tất cả mới chạy với **Model version placeholder** (Top-1 38,53 %, chỉ để thử pipeline). Các variant thật (baseline, FP16, INT8, KD, pruning) **chưa có trên MLflow registry**, nên chưa có bảng so sánh, report và slides. Đây là phần quyết định nghiệm thu, cần làm ngay (mục 4).
+Ngày 23/11 vòng này đã chạy với **baseline thật**: Hoàng đăng ký `resnet18-cifar10` **v2** (`resnet18-baseline-fp32-v1`), benchmark trên L4 đạt Smoke test 94,85 %, khớp đúng số đo offline (mục 2.5). Các variant còn lại (FP16, INT8, KD, pruning) **chưa có trên MLflow registry**, nên chưa có bảng so sánh, report và slides. Đây là phần quyết định nghiệm thu (mục 4).
 
 | Mục tiêu trong Charter §3 | Trạng thái | Bằng chứng / còn thiếu | Owner |
 | --- | --- | --- | --- |
-| 1. Baseline với split, preprocessing, evaluation thống nhất | 🟡 | ResNet-18 CIFAR-10, test top-1 94,85 %, split 45k/5k/10k, seed 42, calib 1.000 ảnh **train**. Mới nằm trong gói handoff, chưa có trên Git và MLflow registry | Hoàng |
-| 2. TensorRT FP32, FP16, INT8 | 🟡 | Pipeline build Engine (trtexec 26.09 trên L4) đã chạy với FP32 placeholder. Chưa có Model version FP16/INT8 để build | Mạnh (variant), Tuấn (pipeline) |
+| 1. Baseline với split, preprocessing, evaluation thống nhất | 🟡 | ResNet-18 CIFAR-10, test top-1 94,85 %, split 45k/5k/10k, seed 42, calib 1.000 ảnh **train**. Đã lên MLflow registry (v2, kèm sha256 checkpoint/ONNX, manifest dataset) và benchmark xong. **Thiếu:** code train chưa có trên Git | Hoàng |
+| 2. TensorRT FP32, FP16, INT8 | 🟡 | Pipeline build Engine (trtexec 26.09 trên L4) đã chạy với FP32 placeholder và baseline FP32. Chưa có Model version FP16/INT8 để build | Mạnh (variant), Tuấn (pipeline) |
 | 3. Student model bằng knowledge distillation | ❌ | Chưa có model hay run nào | Mạnh |
 | 4. Structured pruning, có bằng chứng kiến trúc nhỏ hơn | ❌ | Chưa có model hay run nào | Mạnh |
-| 5. Serve qua Triton, benchmark công bằng | 🟡 | Pipeline xong, chạy đủ ma trận với placeholder. Đang chờ variant thật | Nam, Tuấn |
-| 6. Tài liệu, code, artifact để người khác chạy lại | 🟡 | Tài liệu nền tảng đã có. Còn thiếu README tổng (PR #2), biên bản chạy lại, tag `v1.0` | Tuấn và cả nhóm |
+| 5. Serve qua Triton, benchmark công bằng | 🟡 | Pipeline xong, chạy đủ ma trận với placeholder và baseline v2. Đang chờ các variant | Nam, Tuấn |
+| 6. Tài liệu, code, artifact để người khác chạy lại | 🟡 | Tài liệu nền tảng đã có. README tổng nằm ở PR #2 (đã cập nhật 15/12, chờ merge). Còn thiếu biên bản chạy lại, tag `v1.0` | Tuấn và cả nhóm |
 
 ## 2. Phần Integration & Release đã làm, và cách kiểm tra
 
@@ -187,6 +187,15 @@ Chi tiết xem [`infra/benchmark/README.md`](../infra/benchmark/README.md).
 
 Số đo của placeholder **chỉ để chứng minh pipeline, không đưa vào report**: tối đa 31.753 ảnh/s (concurrency 32, batch 8); p95 1,15 ms ở concurrency 1, batch 1; VRAM đỉnh 328 MiB.
 
+**Baseline v2 (23/11): số đo đầu tiên dùng được cho report.** MLflow run `96bc50c90d1945ed921c30046014fef0`, experiment `benchmark`:
+
+- `status: completed`, `failed_points: []`, đủ 12 điểm × 3 lần đo.
+- Smoke test 94,85 %, khớp đúng `offline_top1_accuracy`.
+- Tối đa 7.908 ảnh/s (concurrency 16, batch 8); p95 1,61 ms ở concurrency 1, batch 1; VRAM đỉnh 350 MiB.
+- CV throughput cao nhất 0,8 % (concurrency 1, batch 1).
+
+Lượt này chạy từ Portal, nhưng log GitHub Actions của nó (run `45157351610`) không còn trong tab Actions. Kết quả đầy đủ (`raw/`, `metadata.json`) vẫn nằm trên MLflow. Report nên dẫn MLflow run ID thay cho link Actions.
+
 ### 2.6 Model Portal
 
 **Đã làm**
@@ -276,10 +285,10 @@ Số đo của placeholder **chỉ để chứng minh pipeline, không đưa và
 
 | ID | Yêu cầu | Trạng thái | Hiện có / còn thiếu |
 | --- | --- | --- | --- |
-| DEL-01 | Repo đúng cấu trúc `src/ configs/ scripts/ triton_models/ benchmarks/ results/ docs/` | 🟡 | **Có:** repo serving của Nam đã đúng cấu trúc; Apollo có `docs/ infra/ portal/ scripts/`. **Thiếu:** khung DEL-01 cho Apollo nằm ở PR #2 (chưa merge); code train/KD/pruning chưa có trên Git. Cần chốt repo nào là repo nộp |
+| DEL-01 | Repo đúng cấu trúc `src/ configs/ scripts/ triton_models/ benchmarks/ results/ docs/` | 🟡 | **Có:** repo serving của Nam đã đúng cấu trúc; Apollo có `docs/ infra/ portal/ scripts/`. **Thiếu:** khung DEL-01 cho Apollo nằm ở PR #2 (đã cập nhật 15/12, chờ merge); code train/KD/pruning chưa có trên Git. Cần chốt repo nào là repo nộp |
 | DEL-02 | Môi trường và deployment: container, phiên bản, hướng dẫn | 🟡 | **Có:** trên cloud, Terraform + Helm + GitOps với phiên bản pin (Triton/TensorRT 26.09, EKS 1.36, add-on EKS); repo serving có `docker/serving.Dockerfile` và hướng dẫn cài trên máy sạch. **Thiếu:** bảng phiên bản chung (`docs/versions.md`), Dockerfile cho train/TensorRT ở máy local |
-| DEL-03 | Code train/eval, KD, pruning, quantization; checkpoint hoặc link | ❌ | Chưa có trên Git hay registry. Baseline mới nằm trong gói handoff |
-| DEL-04 | Benchmark package: script, raw CSV/JSON, metadata phần cứng, config, log | 🟡 | **Có:** đủ script, raw, metadata, config và log (`infra/benchmark`, repo serving, MLflow). **Thiếu:** mới chạy với placeholder |
+| DEL-03 | Code train/eval, KD, pruning, quantization; checkpoint hoặc link | 🟡 | **Có:** model baseline trên MLflow registry (v2), kèm sha256 checkpoint và ONNX. **Thiếu:** code train/KD/pruning/PTQ trên Git, model các variant |
+| DEL-04 | Benchmark package: script, raw CSV/JSON, metadata phần cứng, config, log | 🟡 | **Có:** đủ script, raw, metadata, config và log (`infra/benchmark`, repo serving, MLflow). **Thiếu:** mới có số đo của baseline, chưa có các variant |
 | DEL-05 | Technical report: bảng, biểu đồ, kết luận có bằng chứng | ❌ | Chờ benchmark các variant thật |
 | DEL-06 | Slides khoảng 30 trang, report khoảng 10–20 trang | ❌ | Mới có slides baseline (Hoàng) và slide MLOps overview (Nam) |
 
@@ -287,7 +296,7 @@ Số đo của placeholder **chỉ để chứng minh pipeline, không đưa và
 
 | Tiêu chí | Trạng thái | Ghi chú |
 | --- | --- | --- |
-| Có kết quả cho FP32/FP16, INT8, distillation, structured pruning | ❌ | Registry mới có placeholder |
+| Có kết quả cho FP32/FP16, INT8, distillation, structured pruning | 🟡 | Mới có baseline FP32 (v2). Còn FP16, INT8, KD, pruning |
 | Đánh giá quality trước khi benchmark serving | ✅ | Smoke test 10k ảnh chặn benchmark nếu lệch quá 0,5 pp. `offline_top1_accuracy` là trường bắt buộc trong `meta.yaml` |
 | Có warm-up, ít nhất 3 lần đo, ghi rõ điều kiện đo | ✅ | 1 warm-up + 3 lần đo. Điều kiện nằm trong `benchmark_config.yaml` và `metadata.json` |
 | Calibration không lấy từ test, không leakage | 🟡 | Contract yêu cầu `calibration.cache` build từ ảnh train. Mạnh cần nộp bằng chứng khi có INT8 (nguồn ảnh, số ảnh, phương pháp) |
@@ -302,7 +311,7 @@ Số đo của placeholder **chỉ để chứng minh pipeline, không đưa và
 | --- | --- | --- |
 | Warm-up, ít nhất 3 lần đo mỗi cấu hình | 1 warm-up + 3 lần đo. File kiến trúc đề xuất ≥ 5 lần đo, cần chốt một con số | ✅ |
 | Concurrency 1–32 × batch {1, 4, 8} | × batch {1, 8}, theo config GPU của repo serving | ↔ |
-| CV throughput giữa 3 lần đo < 5 % | Cao nhất 0,9 % (21/11) | ✅ |
+| CV throughput giữa 3 lần đo < 5 % | Cao nhất 0,9 % (placeholder, 21/11) và 0,8 % (baseline, 23/11) | ✅ |
 | Mỗi lúc chỉ một model trên GPU; GPU sạch | Triton chỉ chạy một Model version trên node L4 riêng (có taint). Không có bước pre-check `nvidia-smi` riêng | ✅ |
 | Đo VRAM khi model rảnh (idle) | Chỉ có VRAM đỉnh | 🟡 |
 | Lấy mẫu GPU util mỗi 200–500 ms | DCGM qua Alloy, 15 s một lần | 🟡 |
@@ -340,19 +349,20 @@ Repo chưa có git tag `cp1`–`cp5` nào.
 
 ## 4. Việc còn lại trước bàn giao
 
-| # | Việc | Owner | Xong khi |
-| --- | --- | --- | --- |
-| 1 | Đăng ký Model version thật: baseline FP32, FP16, INT8 (kèm `calibration.cache` từ ảnh train), KD, pruned | Hoàng, Mạnh | Mỗi variant là một version trong MLflow `resnet18-cifar10` và hiện trên Portal (mục 5) |
-| 2 | Release rồi Benchmark từng version trên Portal (khoảng 25 phút mỗi version, chạy lần lượt, báo nhóm trước) | Người đăng ký; Nam kiểm kết quả | `metadata.json` có `status: completed`, `failed_points: []` |
-| 3 | Bảng so sánh và biểu đồ cho report: accuracy vs throughput, latency vs concurrency, VRAM vs throughput | Nam | Mỗi con số truy về được một MLflow run |
-| 4 | Đưa code train/KD/pruning/PTQ lên Git, kèm link checkpoint và sha256 | Hoàng, Mạnh | PR merge, CI xanh |
-| 5 | Chốt repo nộp, merge PR #2, viết README tổng và bảng phiên bản | Tuấn | README dẫn được người mới chạy từ đầu |
-| 6 | Repo serving: đổi tên metric DCGM sang tên mới (`DCGM_FI_DEV_GPU_UTIL` → `…_GPU_UTIL_RATIO`, `FB_USED` → `…_FB_USED_BYTES`); xử lý PR #11; mời Nam vào Apollo | Nam, Tuấn | Truy vấn GPU trong repo serving trả về dữ liệu |
-| 7 | Ghi các điểm ↔ ở mục 3.5 vào Decision Log | Tuấn | Handbook khớp với thực tế |
-| 8 | Một người không viết code chạy lại end-to-end theo README, có biên bản (REPRO-04) | Mạnh (tester) | Có biên bản, lỗi gặp phải đã sửa |
-| 9 | Report và slides | Cả nhóm | DEL-05, DEL-06 |
-| 10 | Tag `v1.0` | Tuấn | Tag trỏ tới commit đã qua biên bản chạy lại |
-| 11 | Gỡ hạ tầng | Tuấn | Theo `infra/TEARDOWN.md`, chỉ sau nghiệm thu |
+| # | Việc | Owner | Xong khi | Trạng thái 15/12 |
+| --- | --- | --- | --- | --- |
+| 1 | Đăng ký Model version thật: baseline FP32, FP16, INT8 (kèm `calibration.cache` từ ảnh train), KD, pruned | Hoàng (baseline), Mạnh (các variant) | Mỗi variant là một version trong MLflow `resnet18-cifar10` và hiện trên Portal (mục 5) | 🟡 Baseline xong (v2). FP16, INT8, KD, pruned chưa có |
+| 2 | Release rồi Benchmark từng version trên Portal (khoảng 25 phút mỗi version, chạy lần lượt, báo nhóm trước) | Người đăng ký; Nam kiểm kết quả | `metadata.json` có `status: completed`, `failed_points: []` | 🟡 Baseline xong (23/11) |
+| 3 | Bảng so sánh và biểu đồ cho report: accuracy vs throughput, latency vs concurrency, VRAM vs throughput | Nam | Mỗi con số truy về được một MLflow run | ❌ Chờ các variant |
+| 4 | Đưa code train/KD/pruning/PTQ lên Git, kèm link checkpoint và sha256 | Hoàng, Mạnh | PR merge, CI xanh | ❌ |
+| 5 | Merge PR #2 (khung repo, README tổng); viết bảng phiên bản | Tuấn | README dẫn được người mới chạy từ đầu | 🟡 PR #2 đã cập nhật, chờ merge |
+| 6 | Repo serving: đổi tên metric DCGM sang tên DCGM 4.x; xử lý PR #11; mời Nam vào Apollo | Nam, Tuấn | Truy vấn GPU trong repo serving trả về dữ liệu | ✅ Xong 23/11 |
+| 7 | Ghi các điểm ↔ ở mục 3.5 vào Decision Log | Tuấn | Handbook khớp với thực tế | ❌ |
+| 8 | Một người không viết code chạy lại end-to-end theo README, có biên bản (REPRO-04) | Mạnh (tester) | Có biên bản, lỗi gặp phải đã sửa | ❌ |
+| 9 | Report và slides | Cả nhóm | DEL-05, DEL-06 | ❌ |
+| 10 | Tag `v1.0` | Tuấn | Tag trỏ tới commit đã qua biên bản chạy lại | ❌ |
+| 11 | Tạo lại token GitHub của Portal (`apollo-model-portal`) nếu còn dùng hạ tầng sau 29/12/2026; thu hồi khi gỡ hạ tầng | Tuấn | Nút Release / Benchmark trên Portal vẫn chạy | ⏳ Hết hạn 29/12 |
+| 12 | Gỡ hạ tầng | Tuấn | Theo `infra/TEARDOWN.md`, chỉ sau nghiệm thu | ⏳ |
 
 ## 5. Tự kiểm tra một Model version từ đầu đến cuối
 
