@@ -53,7 +53,7 @@ def client(monkeypatch, tmp_path):
         if url.endswith("/registered-models/search"):
             return FakeResponse(200 if kw["auth"] == ("hoang", "secret") else 401)
         if url.endswith("/model-versions/search"):
-            return FakeResponse(200, VERSIONS)
+            return FakeResponse(200, state.get("versions", VERSIONS))
         if url.endswith("/runs/get"):
             metrics = [{"key": k, "value": v} for k, v in state["metrics"].items()]
             return FakeResponse(200, {"run": {"data": {"metrics": metrics}}})
@@ -167,3 +167,42 @@ def test_benchmark_charts_from_mlflow_metrics(client):
     assert body.count("<polyline") == 2
     assert "concurrency 32: 32,000 ảnh/s" in body and "concurrency 1: 1.10 ms" in body
     assert "So sánh các version" in body
+
+
+def mv(version, mvid, precision, top1, variant=None, max_ips=None):
+    tags = [{"key": "model_version_id", "value": mvid}, {"key": "target_precision", "value": precision},
+            {"key": "offline_top1_accuracy", "value": str(top1)}]
+    if variant:
+        tags.append({"key": "variant", "value": variant})
+    if max_ips:
+        tags += [{"key": "benchmark.max_images_per_s", "value": str(max_ips)}, {"key": "benchmark.p95_ms_c1_b1", "value": "1.5"}]
+    return {"version": str(version), "creation_timestamp": 1795140000000 + version, "status": "READY", "tags": tags}
+
+
+def test_plan_progress_and_placeholder_is_never_compared(client):
+    body = client.get("/", headers=AUTH).text
+    # v2 has no variant tag: "baseline" comes from its model_version_id; registered but not benchmarked
+    assert "Tiến độ theo kế hoạch" in body and '<div class="plan reg">' in body
+    assert "<b>0/5</b> đã benchmark" in body and "<b>1/5</b> đã đăng ký" in body
+    # the placeholder is flagged, listed after real versions, and has no speed-up (there is no baseline FP32 yet)
+    assert 'data-kind="placeholder"' in body and "chỉ để thử pipeline" in body
+    assert 'class="speed"' not in body and "Chưa có baseline FP32 đã benchmark" in body
+
+
+def test_speed_up_and_delta_against_the_baseline(client):
+    client.state["versions"] = {"model_versions": [
+        mv(1, "resnet18-placeholder-fp32-v1", "FP32", 0.3853, "placeholder", 30000),
+        mv(2, "resnet18-baseline-fp32-v1", "FP32", 0.9485, "baseline", 8000),
+        mv(3, "resnet18-baseline-fp16-v1", "FP16", 0.9480, "baseline", 16000),
+        mv(4, "resnet18-distilled-int8-v1", "INT8", 0.9300, "distilled"),
+    ]}
+    body = client.get("/", headers=AUTH).text
+    cmp = body[body.index("So sánh các version"):]
+    assert "×2.00" in cmp and "-0.05 pp" in cmp and 'class="ref"' in cmp
+    assert cmp.count('class="speed"') == 1  # FP16 only: not the baseline itself, not the placeholder, not unbenchmarked
+    assert "<b>2/5</b> đã benchmark" in body and "<b>3/5</b> đã đăng ký" in body
+    # accuracy-vs-throughput chart: one point per benchmarked version, in both layouts
+    assert body.count('class="dot-pt') == 6 and "Độ chính xác so với tốc độ" in body
+    # real versions first, placeholder last
+    cards = body[body.index('id="versions"'):]
+    assert cards.index("resnet18-distilled-int8-v1") < cards.index("resnet18-baseline-fp32-v1") < cards.index("resnet18-placeholder-fp32-v1")
