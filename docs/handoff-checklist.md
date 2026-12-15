@@ -83,7 +83,7 @@ Mỗi mục gồm ba phần: **Đã làm**, **Kiểm tra** (ở đâu, làm gì)
 
 - Job `terraform` xanh.
 - `plan` báo `No changes`, nghĩa là hạ tầng thật khớp với code.
-- Lúc không có việc, ô **Triton đang phục vụ** trên Portal ở trạng thái *Đang tắt* (replicas 0) và không có node GPU nào chạy.
+- Lúc không có việc, ô **Triton** trên Portal ở trạng thái *Đang tắt* (replicas 0), và mục **Phần cứng** cho thấy GPU tắt, node group GPU L4 là 0/2.
 
 ### 2.2 GitOps và Argo CD
 
@@ -204,8 +204,9 @@ Lượt này chạy từ Portal, nhưng log GitHub Actions của nó (run `45157
   - version đang serve và tiến độ 5 nhóm variant so với Charter §3;
   - danh sách Model version (placeholder đánh dấu riêng, xếp cuối);
   - nút **Release** và **Benchmark**, mỗi nút gọi workflow trên GitHub Actions;
-  - tiến độ run trực tiếp, tự refresh mỗi 10 giây;
-  - bảng so sánh với baseline FP32 (Δ Top-1, ×throughput) và biểu đồ lấy từ MLflow.
+  - tiến độ run trực tiếp, tự refresh mỗi 10 giây (có nút tạm dừng);
+  - phần cứng: GPU L4 trực tiếp từ DCGM (GPU %, Tensor core %, VRAM, công suất, nhiệt độ, xung) hoặc đỉnh 30 ngày khi GPU tắt, và số node của từng node group;
+  - Δ Top-1 và ×throughput so với baseline FP32 ngay trong bảng Model versions, cùng biểu đồ lấy từ MLflow (gồm GPU util theo concurrency).
 - `portal.yml` tự build image và rollout qua GitOps khi có thay đổi trong `portal/`.
 
 **Kiểm tra**
@@ -218,8 +219,9 @@ Lượt này chạy từ Portal, nhưng log GitHub Actions của nó (run `45157
 
 - Ô **Baseline FP32** trong **Tiến độ theo kế hoạch** có dấu ✓ (đã benchmark) và trỏ tới v2.
 - Dòng v2 hiện Top-1 94,85 %, tối đa 7.908 ảnh/s, cột Smoke test có dấu ✓ (Triton khớp offline).
-- Trong **So sánh các version**, v2 được đánh dấu "mốc"; placeholder v1 không có Δ hay ×.
-- Biểu đồ Top-1 so với throughput, throughput và latency theo concurrency có dữ liệu.
+- Trong bảng **Model versions**, v2 được đánh dấu "mốc"; placeholder v1 không có Δ hay ×.
+- Mục **Phần cứng** hiện NVIDIA L4: lúc GPU tắt là *Đỉnh 30 ngày* và lần bật cuối; lúc đang Benchmark là 6 đồng hồ trực tiếp. Ô **Node EKS** hiện node group `system` đang chạy.
+- Biểu đồ Top-1 so với throughput, throughput, latency và GPU util theo concurrency có dữ liệu.
 
 ### 2.7 Monitoring
 
@@ -379,6 +381,6 @@ Dành cho Hoàng và Mạnh khi đưa variant thật lên. Lệnh đầy đủ �
 | 4 | Bấm **Release** | Checklist chạy hết, run xanh. Ô **Model version** trong dải tóm tắt hiện tag mới (`model_version_id`). Release không tự bật Triton, nên trạng thái có thể vẫn là *Đang tắt*. Lần đầu có thể mất 10–30 phút vì phải build Engine |
 | 5 | Bấm **Benchmark** (Benchmark tự release nếu bạn bỏ qua bước 4) | Trong lúc chạy, trạng thái chuyển sang *Đang phục vụ*. Run xanh trên GitHub Actions. Dòng của version có số ảnh/s và dấu ✓ ở cột Smoke test (Triton khớp offline) |
 | 6 | Mở MLflow → experiment `benchmark` → run mới nhất | `status: completed`, `failed_points: []`, đủ 12 điểm, CV < 5 % |
-| 7 | Mở mục **So sánh các version** trên Portal | Version mới nằm cạnh các version khác trong bảng và biểu đồ |
+| 7 | Xem bảng **Model versions** và mục **Kết quả benchmark** trên Portal | Dòng version mới có Δ Top-1 và ×throughput so với mốc baseline FP32; version mới có điểm và đường riêng trên các biểu đồ |
 
 Bước 5 báo đỏ thì gửi link run GitHub Actions cho Tuấn và Nam. Log của Job còn giữ trên Loki và trong artifact của run.

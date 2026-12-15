@@ -29,6 +29,7 @@ permissions:
 concurrency:
   group: release-dev
   cancel-in-progress: false
+  queue: max          # requests wait their turn (FIFO) instead of replacing each other
 
 env:
   AWS_REGION: ap-northeast-2
