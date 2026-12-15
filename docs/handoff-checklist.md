@@ -212,12 +212,12 @@ Lượt này chạy từ Portal, nhưng log GitHub Actions của nó (run `45157
 
 1. Mở Portal và đăng nhập.
 2. Xem mục **Tiến độ theo kế hoạch** và dòng v2 (baseline) trong bảng **Model versions**.
-3. Nếu muốn, bấm **Benchmark** để xem checklist tiến độ. Mỗi lần chạy giữ GPU khoảng 25 phút (khoảng 0,5 USD), nên báo nhóm trước khi bấm. Các run chạy lần lượt, không song song.
+3. Nếu muốn, bấm **Benchmark** để xem **Luồng triển khai** chạy từng bước. Mỗi lần chạy giữ GPU khoảng 25 phút (khoảng 0,5 USD), nên báo nhóm trước khi bấm. Các run chạy lần lượt, không song song.
 
 **Đúng khi**
 
-- Dòng **Baseline FP32** trong **Tiến độ theo kế hoạch** ở trạng thái "Đã benchmark", trỏ tới v2.
-- Dòng v2 hiện Top-1 94,85 %, Triton khớp offline, tối đa 7.908 ảnh/s.
+- Ô **Baseline FP32** trong **Tiến độ theo kế hoạch** có dấu ✓ (đã benchmark) và trỏ tới v2.
+- Dòng v2 hiện Top-1 94,85 %, tối đa 7.908 ảnh/s, cột Smoke test có dấu ✓ (Triton khớp offline).
 - Trong **So sánh các version**, v2 được đánh dấu "mốc"; placeholder v1 không có Δ hay ×.
 - Biểu đồ Top-1 so với throughput, throughput và latency theo concurrency có dữ liệu.
 
@@ -377,7 +377,7 @@ Dành cho Hoàng và Mạnh khi đưa variant thật lên. Lệnh đầy đủ �
 | 2 | Trong repo Apollo: `python scripts/register_model_version.py <thư mục>`, với biến môi trường MLflow là tài khoản của bạn | In ra `registered resnet18-cifar10 version N` |
 | 3 | Mở Portal | Bảng **Model versions** có dòng version N với đúng `variant`, `target_precision`, Top-1 offline |
 | 4 | Bấm **Release** | Checklist chạy hết, run xanh. Ô **Model version** trong dải tóm tắt hiện tag mới (`model_version_id`). Release không tự bật Triton, nên trạng thái có thể vẫn là *Đang tắt*. Lần đầu có thể mất 10–30 phút vì phải build Engine |
-| 5 | Bấm **Benchmark** (Benchmark tự release nếu bạn bỏ qua bước 4) | Trong lúc chạy, trạng thái chuyển sang *Đang phục vụ*. Run xanh trên GitHub Actions. Dòng của version có số ảnh/s và dòng "Triton khớp offline" |
+| 5 | Bấm **Benchmark** (Benchmark tự release nếu bạn bỏ qua bước 4) | Trong lúc chạy, trạng thái chuyển sang *Đang phục vụ*. Run xanh trên GitHub Actions. Dòng của version có số ảnh/s và dấu ✓ ở cột Smoke test (Triton khớp offline) |
 | 6 | Mở MLflow → experiment `benchmark` → run mới nhất | `status: completed`, `failed_points: []`, đủ 12 điểm, CV < 5 % |
 | 7 | Mở mục **So sánh các version** trên Portal | Version mới nằm cạnh các version khác trong bảng và biểu đồ |
 

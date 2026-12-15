@@ -182,7 +182,7 @@ def mv(version, mvid, precision, top1, variant=None, max_ips=None):
 def test_plan_progress_and_placeholder_is_never_compared(client):
     body = client.get("/", headers=AUTH).text
     # v2 has no variant tag: "baseline" comes from its model_version_id; registered but not benchmarked
-    assert "Tiến độ theo kế hoạch" in body and '<tr class="plan reg">' in body
+    assert "Tiến độ theo kế hoạch" in body and 'class="plan reg"' in body
     assert "<b>0/5</b> đã benchmark" in body and "<b>1/5</b> đã đăng ký" in body
     # the placeholder is flagged, listed after real versions, and has no speed-up (there is no baseline FP32 yet)
     assert 'data-kind="placeholder"' in body and "chỉ để thử pipeline" in body

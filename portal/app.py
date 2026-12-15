@@ -10,12 +10,13 @@ state of its own:
   fine-grained token (Actions: read and write on this repo only), mounted from Secret portal-github.
   Without that Secret the portal is read-only.
 
-The page is laid out like an operations console, mostly tables: a summary strip (what Triton serves,
-its numbers, what is running), live progress of running workflows (the page reloads itself while
-something runs), progress against the five variant groups of the Charter, one row per Model version
-with its benchmark numbers and actions (placeholders last), a comparison against the newest benchmarked
-baseline FP32, charts drawn from the benchmark runs in MLflow (experiment "benchmark": Top-1 vs
-throughput, throughput and p95 latency vs concurrency) and the run history.
+The page is laid out like an operations console: little text, icons and tool logos (logos.py), details
+in tooltips. From the top: the stack, a summary strip (what Triton serves, its numbers, what is running),
+the deployment flow (each step opens its tool; live checklist while a workflow runs, and the page reloads
+itself), progress against the five variant groups of the Charter, one row per Model version with its
+benchmark numbers and actions (placeholders last), a comparison against the newest benchmarked baseline
+FP32, charts drawn from the benchmark runs in MLflow (experiment "benchmark": Top-1 vs throughput,
+throughput and p95 latency vs concurrency) and the run history.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ import httpx
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+
+from logos import LOGOS
 
 MLFLOW_URL = os.environ.get("MLFLOW_URL", "http://mlflow.mlflow.svc.cluster.local")
 MLFLOW_PUBLIC_URL = os.environ.get("MLFLOW_PUBLIC_URL", "https://mlflow.3-39-32-158.sslip.io")
@@ -311,18 +314,43 @@ def nice_ceil(v: float) -> float:
 
 # ------------------------------------------------------------------ page pieces
 
+# UI icons: 24×24 strokes in the text colour. Brand logos live in logos.py.
 ICONS = {
-    "check": '<path d="m5 12 5 5 9-10"/>',
+    "check": '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    "x": '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+    "ban": '<circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/>',
+    "clock": '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     "ext": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>',
     "moon": '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/>',
     "sun": ('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2'
             'M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
-    "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    "rocket": ('<path d="M12 2.5c2.9 1.9 4.5 5.2 4.5 9V15h-9v-3.5c0-3.8 1.6-7.1 4.5-9Z"/><circle cx="12" cy="9.5" r="1.75"/>'
+               '<path d="M7.5 11.5 5 14v4l2.5-1.5M16.5 11.5 19 14v4l-2.5-1.5M10.5 18l1.5 3.5 1.5-3.5"/>'),
+    "gauge": '<path d="M3.5 17a8.5 8.5 0 1 1 17 0"/><path d="m12 17 4-5.5"/><path d="M6.6 11.3l1 .6M12 6.4v1.2M17.4 11.3l-1 .6"/>',
+    "lock": '<rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    "target": '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
+    "chip": ('<rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M9.5 9.5h5v5h-5z"/>'
+             '<path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>'),
+    "images": '<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17.5 5-4.5 4 3.5 3-2.5 4 3.5"/>',
+    "cloud": '<path d="M7 18.5h10.5a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.6 11 3.75 3.75 0 0 0 7 18.5Z"/>',
+    "power": '<path d="M12 3v8"/><path d="M6.4 6.4a8 8 0 1 0 11.2 0"/>',
+    "user": '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+    "refresh": '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4v4h-4"/>',
+    "flask": '<path d="M9.5 3.5h5M10.5 3.5V9L5.2 18.6A1.6 1.6 0 0 0 6.6 21h10.8a1.6 1.6 0 0 0 1.4-2.4L13.5 9V3.5"/><path d="M7.5 15h9"/>',
+    "portal": '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17"/>',
 }
+WF_ICON = {"release": "rocket", "benchmark": "gauge"}
 
 
-def icon(name: str) -> str:
-    return f'<svg class="ic i-{name}" viewBox="0 0 24 24" aria-hidden="true">{ICONS[name]}</svg>'
+def icon(name: str, label: str = "") -> str:
+    aria = f' role="img" aria-label="{esc(label)}"' if label else ' aria-hidden="true"'
+    return f'<svg class="ic i-{name}" viewBox="0 0 24 24"{aria}>{ICONS[name]}</svg>'
+
+
+def logo(slug: str) -> str:
+    title, color, d = LOGOS[slug]
+    return (f'<svg class="lg lg-{slug}" viewBox="0 0 24 24" style="--b:{color}" role="img" aria-label="{title}">'
+            f'<title>{title}</title><path d="{d}"/></svg>')
 
 
 def variant_of(tags: dict) -> str:
@@ -351,6 +379,21 @@ def short_label(mv: dict) -> str:
     return " · ".join(x for x in (f"v{mv['version']}", precision_of(t), variant_of(t)) if x)
 
 
+def prec(p: str) -> str:
+    return f'<span class="pc pc-{esc(p.lower())}">{esc(p)}</span>' if p else ""
+
+
+PH_TIP = "Placeholder: chỉ để thử pipeline, không đưa vào report và không dùng để so sánh"
+
+
+def kind(mv: dict) -> str:
+    """Precision chip and variant, or the placeholder badge."""
+    t = mv["tags"]
+    if is_placeholder(mv):
+        return f'{prec(precision_of(t))}<span class="tag" title="{PH_TIP}">{icon("flask")}placeholder</span>'
+    return f'{prec(precision_of(t))}<span>{esc(variant_of(t))}</span>'
+
+
 def sdot(state: str) -> str:
     return f'<span class="sd {state}" aria-hidden="true"></span>'
 
@@ -359,11 +402,33 @@ def run_title(d: dict) -> str:
     return f'{WF_LABEL.get(d["workflow"], d["workflow"])} v{d["version"]}' if d["version"] is not None else d["title"]
 
 
+def run_name(d: dict) -> str:
+    return f'{icon(WF_ICON.get(d["workflow"], "gauge"))}{esc(run_title(d))}'
+
+
 def who(d: dict) -> str:
     by = d.get("by") or ""
-    if by.startswith("portal:"):
-        return f'{esc(by[len("portal:"):])} <span class="muted">qua Portal</span>'
-    return f'{esc(by)} <span class="muted">qua GitHub</span>' if by else ""
+    if not by:
+        return ""
+    portal = by.startswith("portal:")
+    name = by[len("portal:"):] if portal else by
+    via, mark = ("qua Portal", icon("portal", "Portal")) if portal else ("qua GitHub", logo("github"))
+    return f'<span class="who" title="{esc(name)} {via}">{icon("user")}{esc(name)}<span class="src">{mark}</span></span>'
+
+
+def run_state(d: dict) -> tuple[str, str]:
+    if d["status"] in ACTIVE_STATUSES:
+        return "run", "Đang chạy" if d["status"] == "in_progress" else "Đang xếp hàng"
+    c = d["conclusion"]
+    label = {"success": "Thành công", "failure": "Lỗi", "cancelled": "Đã huỷ", "skipped": "Bỏ qua",
+             "timed_out": "Quá giờ"}.get(c, c or d["status"])
+    return ("ok" if c == "success" else "off" if c in ("cancelled", "skipped") else "bad"), label
+
+
+def run_badge(d: dict) -> str:
+    st, label = run_state(d)
+    inner = '<span class="spin sm"></span>' if st == "run" else icon({"ok": "check", "bad": "x", "off": "ban"}[st])
+    return f'<span class="rb {st}" title="{esc(label)}" aria-label="{esc(label)}">{inner}</span>'
 
 
 def heading(title: str, aside: str = "", anchor: str = "") -> str:
@@ -372,7 +437,7 @@ def heading(title: str, aside: str = "", anchor: str = "") -> str:
 
 
 # Steps of release.yml / benchmark.yml as the audience sees them: GitHub step-name prefix, label,
-# pipeline stage (STAGES). Other steps before the first of these fold into "Chuẩn bị"; the rest are hidden.
+# pipeline stage (flow_nodes). Other steps before the first of these fold into "Chuẩn bị"; the rest are hidden.
 MAIN_STEPS = (
     ("Build TensorRT Engine", "Release: build TensorRT engine trên GPU L4", 2),
     ("Release the Model version", "Release: TensorRT engine → ECR (bỏ qua nếu đã có)", 2),
@@ -418,53 +483,60 @@ def current_stage(active: list[dict]) -> int:
     return max(stages) if stages else (2 if active else 0)
 
 
-STAGES = ("Đăng ký", "Release", "Deploy", "Benchmark", "Theo dõi")
+def flow_nodes() -> tuple[tuple[str, str, str, str], ...]:
+    """The platform flow: label, tooltip, logo, where it lives (each step opens its tool)."""
+    wf = f"https://github.com/{GITHUB_REPO}/actions/workflows"
+    return (("Đăng ký", "MLflow Model Registry", logo("mlflow"), f"{MLFLOW_PUBLIC_URL}/#/models/{REGISTERED_MODEL}"),
+            ("Release", "Build TensorRT engine trên L4, đẩy image lên ECR", logo("nvidia"), f"{wf}/release.yml"),
+            ("Deploy", "GitOps: Argo CD đồng bộ Triton", logo("argo"), ARGOCD_URL),
+            ("Benchmark", "Smoke test + Perf Analyzer trên Triton", icon("gauge"), f"{wf}/benchmark.yml"),
+            ("Theo dõi", "Dashboard Grafana", logo("grafana"), GRAFANA_URL))
 
 
 def pipeline(stage: int) -> str:
-    """Where the running workflow is in the platform flow (shown only while something runs)."""
     out = []
-    for i, name in enumerate(STAGES, 1):
-        cls = "now" if i == stage else ("done" if stage and i < stage else "")
-        out.append(f'<li{f" class={chr(34)}{cls}{chr(34)}" if cls else ""}><span class="fl-i">{i}</span>{name}</li>')
+    for i, (name, tip, mark, url) in enumerate(flow_nodes(), 1):
+        st = "now" if i == stage else ("done" if stage and i < stage else "")
+        badge = '<span class="spin sm"></span>' if st == "now" else (icon("check") if st == "done" else "")
+        out.append(f'<li class="node{" " + st if st else ""}"><a href="{esc(url)}" title="{esc(tip)}">'
+                   f'<span class="nm">{mark}<span class="nb">{badge}</span></span><span class="nl">{name}</span></a></li>')
     return f'<ol class="flow">{"".join(out)}</ol>'
 
 
-# The five groups of variants the Charter (§3) asks for: name, what it is, match(variant, precision).
+# The five groups of variants the Charter (§3) asks for: name, logo, what it is, match(variant, precision).
 PLAN = (
-    ("Baseline FP32", "ResNet-18 train từ đầu, ONNX FP32", lambda v, p: v == "baseline" and p == "FP32"),
-    ("TensorRT FP16", "Baseline, engine build ở FP16", lambda v, p: v == "baseline" and p == "FP16"),
-    ("PTQ INT8", "Baseline, calibration từ ảnh train", lambda v, p: v == "baseline" and p == "INT8"),
-    ("Knowledge distillation", "Student học từ teacher", lambda v, p: v.startswith(("distil", "kd"))),
-    ("Structured pruning", "Kiến trúc nhỏ hơn, đã fine-tune", lambda v, p: v.startswith("prun")),
+    ("Baseline FP32", "onnx", "ResNet-18 train từ đầu, ONNX FP32", lambda v, p: v == "baseline" and p == "FP32"),
+    ("TensorRT FP16", "nvidia", "Baseline, engine build ở FP16", lambda v, p: v == "baseline" and p == "FP16"),
+    ("PTQ INT8", "nvidia", "Baseline, calibration từ ảnh train", lambda v, p: v == "baseline" and p == "INT8"),
+    ("Distillation", "pytorch", "Knowledge distillation: student học từ teacher", lambda v, p: v.startswith(("distil", "kd"))),
+    ("Pruning", "pytorch", "Structured pruning: kiến trúc nhỏ hơn, đã fine-tune", lambda v, p: v.startswith("prun")),
 )
 
 
-def plan_table(versions: list[dict]) -> str:
-    rows, n_bench, n_reg = [], 0, 0
-    for name, desc, match in PLAN:
+def plan_progress(versions: list[dict]) -> str:
+    tiles, n_bench, n_reg = [], 0, 0
+    for name, mark, desc, match in PLAN:
         hits = [mv for mv in versions if match(variant_of(mv["tags"]), precision_of(mv["tags"]))]
         done = [mv for mv in hits if benchmarked(mv)]
         if done:
-            state, label, ref = "ok", "Đã benchmark", done[0]
+            state, label, ref, badge = "ok", "Đã benchmark", done[0], f'<span class="rb ok">{icon("check")}</span>'
         elif hits:
-            state, label, ref = "reg", "Đã đăng ký, chưa benchmark", hits[0]
+            state, label, ref, badge = "reg", "Đã đăng ký, chưa benchmark", hits[0], sdot("reg")
         else:
-            state, label, ref = "todo", "Chưa có", None
+            state, label, ref, badge = "todo", "Chưa có", None, sdot("todo")
         n_bench += state == "ok"
         n_reg += state != "todo"
-        t = ref["tags"] if ref else {}
-        link = f'<a class="mono" href="#mv-{ref["version"]}">v{ref["version"]}</a>' if ref else '<span class="muted">–</span>'
-        rows.append(f'<tr class="plan {state}"><td><b>{name}</b></td><td class="muted hide-sm">{desc}</td>'
-                    f'<td>{sdot(state)}{label}</td><td>{link}</td>'
-                    f'<td class="n">{pct(t.get("offline_top1_accuracy")) + " %" if ref else "–"}</td>'
-                    f'<td class="n">{thousands(t.get("benchmark.max_images_per_s")) if ref else "–"}</td></tr>')
+        if ref:
+            t = ref["tags"]
+            tp = f'{thousands(t.get("benchmark.max_images_per_s"))}/s' if state == "ok" else "chưa đo"
+            nums = f'<a href="#mv-{ref["version"]}">v{ref["version"]}</a> · {pct(t.get("offline_top1_accuracy"))} % · {tp}'
+        else:
+            nums = "–"
+        tiles.append(f'<li class="plan {state}" title="{esc(desc)} · {label}"><div class="pt-top">{logo(mark)}'
+                     f'<span class="pt-st" aria-label="{label}">{badge}</span></div><b>{name}</b><div class="pt-n">{nums}</div></li>')
     total = len(PLAN)
     aside = f'<b>{n_bench}/{total}</b> đã benchmark · <b>{n_reg}/{total}</b> đã đăng ký'
-    return (f'<section>{heading("Tiến độ theo kế hoạch", aside)}<div class="panel tw"><table>'
-            '<thead><tr><th>Nhóm variant (Charter §3)</th><th class="hide-sm">Yêu cầu</th><th>Trạng thái</th><th>Version</th>'
-            '<th class="n">Top-1 offline</th><th class="n">Throughput tối đa (ảnh/s)</th></tr></thead>'
-            f'<tbody>{"".join(rows)}</tbody></table></div></section>')
+    return f'<section>{heading("Tiến độ theo kế hoạch", aside)}<ol class="plan-row">{"".join(tiles)}</ol></section>'
 
 
 def summary(serving: dict, versions: list[dict], active: list[dict], runs: list[dict], pending: bool) -> str:
@@ -475,32 +547,32 @@ def summary(serving: dict, versions: list[dict], active: list[dict], runs: list[
         tag, replicas, ready = serving.get("tag", ""), serving.get("replicas", 0), serving.get("ready", 0)
         mv = next((m for m in versions if m["tags"].get("model_version_id") == tag), None)
         if ready:
-            state, label = "ok", "Đang phục vụ"
-            sub = f"{ready}/{replicas} pod sẵn sàng · NVIDIA L4 · triton.serving:8000"
+            state, label, sub = "ok", "Đang phục vụ", f"{ready}/{replicas} pod · GPU L4"
         elif replicas:
-            state, label = "warn", "Đang khởi động"
-            sub = f"{ready}/{replicas} pod sẵn sàng · đang bật node L4 (5–10 phút)"
+            state, label, sub = "warn", "Đang khởi động", f"{ready}/{replicas} pod · đang bật GPU (5–10 phút)"
         else:
-            state, label, sub = "off", "Đang tắt", "replicas 0 · GPU đã trả, không tốn tiền"
+            state, label, sub = "off", "Đang tắt", "GPU đã tắt, không tốn tiền"
     t = mv["tags"] if mv else {}
     model = (f'<a class="mono" href="#mv-{mv["version"]}">{esc(tag)}</a>' if mv else f'<span class="mono">{esc(tag) or "–"}</span>')
-    model_sub = esc(short_label(mv)) if mv else "không có trong registry"
-    perf = (f'{pct(t.get("offline_top1_accuracy"))} %' if t.get("offline_top1_accuracy") else "–")
-    perf_sub = (f'{thousands(t.get("benchmark.max_images_per_s"))} ảnh/s tối đa · p95 {fixed(t.get("benchmark.p95_ms_c1_b1"))} ms'
+    model_sub = f'<span class="tags">v{mv["version"]}{kind(mv)}</span>' if mv else "không có trong registry"
+    perf = f'{pct(t.get("offline_top1_accuracy"))} %' if t.get("offline_top1_accuracy") else "–"
+    perf_sub = (f'{thousands(t.get("benchmark.max_images_per_s"))} ảnh/s · p95 {fixed(t.get("benchmark.p95_ms_c1_b1"))} ms'
                 if mv and benchmarked(mv) else "chưa benchmark")
     if active:
-        act, act_sub = f'{sdot("run")}{len(active)} đang chạy', esc(", ".join(run_title(d) for d in active))
+        act, act_sub = f'{sdot("run")}{len(active)} đang chạy', " · ".join(run_name(d) for d in active)
     elif pending:
-        act, act_sub = f'{sdot("run")}Đang gửi', "chờ GitHub Actions nhận yêu cầu"
+        act, act_sub = f'{sdot("run")}Đang gửi', "chờ GitHub Actions"
     else:
-        act = "Không có tác vụ"
-        act_sub = (f'gần nhất: <a href="{esc(runs[0]["url"])}">{esc(run_title(runs[0]))}</a> · '
-                   f'{status_text(runs[0])} · {esc(ago(runs[0]["created"]))}') if runs else "chưa có lần chạy nào"
-    cells = (("Triton đang phục vụ", f"{sdot(state)}{label}", sub), ("Model version", model, model_sub),
-             ("Top-1 offline", perf, perf_sub), ("Tác vụ", act, act_sub))
+        act = "Không có"
+        act_sub = (f'{run_badge(runs[0])}<a href="{esc(runs[0]["url"])}">{esc(run_title(runs[0]))}</a>'
+                   f'<span>{esc(ago(runs[0]["created"]))}</span>') if runs else "chưa chạy lần nào"
+    cells = ((logo("nvidia"), "Triton", f"{sdot(state)}{label}", sub),
+             (logo("mlflow"), "Model version", model, model_sub),
+             (icon("target"), "Top-1 offline", perf, perf_sub),
+             (logo("githubactions"), "Tác vụ", act, act_sub))
     return '<div class="summary">' + "".join(
-        f'<div class="cell"><div class="k">{k}</div><div class="v">{v}</div><div class="s">{s}</div></div>'
-        for k, v, s in cells) + "</div>"
+        f'<div class="cell"><div class="k">{m}{k}</div><div class="v">{v}</div><div class="s">{s}</div></div>'
+        for m, k, v, s in cells) + "</div>"
 
 
 CHECK_MARK = {"done": icon("check"), "now": '<span class="spin sm"></span>', "todo": ""}
@@ -515,75 +587,66 @@ def job_block(d: dict) -> str:
         lis = "".join(f'<li class="{s}"><span class="ck">{CHECK_MARK[s]}</span>{esc(label)}</li>' for label, s, _ in items)
         body = f'<div class="bar"><span style="width:{width}%"></span></div><ol class="checklist">{lis}</ol>'
     else:
-        body = f'<div class="queued">{icon("clock")}Đang xếp hàng: chờ tác vụ trước chạy xong (Release và Benchmark chạy lần lượt).</div>'
-    return (f'<div class="job"><div class="job-top"><span class="spin"></span><b>{esc(run_title(d))}</b>'
-            f'<span class="job-sub">{who(d)} · bắt đầu {esc(when(d["started"]))} · đã chạy {esc(duration(d["started"]))}</span>'
-            f'<a class="job-link" href="{esc(d["url"])}">Log {icon("ext")}</a></div>{body}</div>')
+        body = (f'<div class="queued" title="Release và Benchmark chạy lần lượt: chờ tác vụ trước chạy xong">'
+                f'{icon("clock")}Đang xếp hàng</div>')
+    return (f'<div class="job"><div class="job-top"><span class="spin"></span><b>{run_name(d)}</b>{who(d)}'
+            f'<span class="job-sub" title="bắt đầu {esc(when(d["started"]))}">{icon("clock")}{esc(duration(d["started"]))}</span>'
+            f'<a class="job-link" href="{esc(d["url"])}">{logo("github")}Log</a></div>{body}</div>')
 
 
-def status_text(d: dict) -> str:
-    c = d["conclusion"]
-    if c == "success":
-        return '<span class="ok">thành công</span>'
-    if c in ("failure", "timed_out"):
-        return '<span class="bad">lỗi</span>'
-    return esc({"cancelled": "đã huỷ"}.get(c, c or d["status"]))
-
-
-def activity_panel(active: list[dict], stage: int) -> str:
-    if not active:
-        return ""
-    aside = "Release và Benchmark chạy lần lượt trên GitHub Actions"
-    return (f'<section>{heading("Đang chạy", aside)}<div class="panel">{pipeline(stage)}'
+def flow_panel(active: list[dict], stage: int) -> str:
+    return (f'<section>{heading("Luồng triển khai")}<div class="panel">{pipeline(stage)}'
             f'{"".join(job_block(d) for d in active)}</div></section>')
 
 
 def version_row(mv: dict, serving: dict, busy: dict | None, can_trigger: bool, queue: bool) -> str:
     t, v = mv["tags"], mv["version"]
     mvid = t.get("model_version_id") or f"{REGISTERED_MODEL} v{v}"
-    ph = is_placeholder(mv)
     pinned = bool(t.get("model_version_id")) and serving.get("tag") == t.get("model_version_id")
     if busy:
-        status = f'<span class="spin sm"></span>Đang {esc(WF_LABEL.get(busy["workflow"], busy["workflow"]).lower())}'
+        status = f'<span class="pill run"><span class="spin sm"></span>Đang {esc(WF_LABEL.get(busy["workflow"], busy["workflow"]).lower())}</span>'
     elif pinned and serving.get("ready"):
-        status = f'{sdot("ok")}Đang phục vụ'
+        status = f'<span class="pill ok">{sdot("ok")}Đang phục vụ</span>'
     elif pinned:
-        status = f'{sdot("off")}Gắn với Triton (đang tắt)'
+        status = f'<span class="pill" title="Triton đang tắt (replicas 0)">{sdot("off")}Gắn với Triton</span>'
     else:
-        status = '<span class="muted">–</span>'
-    kind = f'{precision_of(t)} · {variant_of(t)}' if variant_of(t) else precision_of(t)
-    bench = (f'{thousands(t.get("benchmark.max_images_per_s"))}<div class="s">p95 {fixed(t.get("benchmark.p95_ms_c1_b1"))} ms · '
-             f'{esc(when(t.get("benchmark.at")))}</div>' if benchmarked(mv) else '<span class="muted">chưa đo</span>')
+        status = ""
+    tp = num(t.get("benchmark.max_images_per_s"))
+    bench = (f'<span title="đo {esc(when(t.get("benchmark.at")))}">{thousands(tp)}</span>' if tp is not None
+             else '<span class="muted" title="chưa benchmark">–</span>')
+    p95 = num(t.get("benchmark.p95_ms_c1_b1"))
     smoke, top1 = num(t.get("benchmark.smoke_top1")), num(t.get("offline_top1_accuracy"))
     if smoke is not None and top1 is not None:
         delta = abs(smoke - top1) * 100
-        check = (f'<span class="ok">Triton khớp offline</span><div class="s">Δ {delta:.2f} pp</div>' if delta <= 0.5
-                 else f'<span class="bad">Triton lệch offline</span><div class="s">Δ {delta:.2f} pp</div>')
+        ok = delta <= 0.5
+        tip = f'Triton {"khớp" if ok else "lệch"} offline · Δ {delta:.2f} pp'
+        check = f'<span class="smoke {"ok" if ok else "bad"}" title="{tip}">{icon("check" if ok else "x")}{delta:.2f} pp</span>'
     else:
-        check = '<span class="muted">–</span>'
+        check = '<span class="muted" title="chưa có smoke test">–</span>'
 
     disabled = "" if can_trigger else ' disabled title="Chưa cấu hình GitHub token"'
     queued = "\n\nĐang có tác vụ khác chạy: yêu cầu này sẽ xếp hàng và chạy sau." if queue else ""
     release_q = (f"Release v{v} ({mvid})?\n\nBuild TensorRT engine trên GPU L4, đẩy image lên ECR rồi Argo CD deploy "
                  f"lên Triton (khoảng 10–30 phút).{queued}")
     bench_q = (f"Benchmark v{v} ({mvid})?\n\nBật Triton trên GPU L4, chạy smoke test và Perf Analyzer (12 cấu hình × 3 lần đo): "
-               f"khoảng 30–45 phút, tốn khoảng $1 tiền GPU. Xong tự tắt GPU, trừ khi chọn “Giữ Triton chạy”.{queued}")
+               f"khoảng 30–45 phút, tốn khoảng $1 tiền GPU. Xong tự tắt GPU, trừ khi chọn “Giữ GPU”.{queued}")
     actions = (f'<div class="btns">'
                f'<form method="post" action="actions/release" data-confirm="{esc(release_q)}"><input type="hidden" name="version" value="{v}">'
-               f'<button class="btn primary"{disabled}><span>Release</span></button></form>'
+               f'<button class="btn primary"{disabled} title="Build engine và deploy lên Triton">{icon("rocket")}<span>Release</span></button></form>'
                f'<form method="post" action="actions/benchmark" id="bench-{v}" data-confirm="{esc(bench_q)}"><input type="hidden" name="version" value="{v}">'
-               f'<button class="btn"{disabled}><span>Benchmark</span></button></form></div>'
+               f'<button class="btn"{disabled} title="Đo throughput và latency trên GPU L4">{icon("gauge")}<span>Benchmark</span></button></form>'
                f'<label class="keep" title="Giữ Triton chạy sau benchmark để gọi thử (GPU vẫn tính tiền)">'
-               f'<input type="checkbox" name="keep_serving" value="true" form="bench-{v}">Giữ Triton chạy sau benchmark</label>')
-    attrs = f' id="mv-{v}" data-version="{v}"' + (' data-kind="placeholder"' if ph else "")
+               f'<input type="checkbox" name="keep_serving" value="true" form="bench-{v}">{icon("power")}Giữ GPU</label></div>')
+    attrs = f' id="mv-{v}" data-version="{v}"' + (' data-kind="placeholder"' if is_placeholder(mv) else "")
     return (f'<tr class="mv{" serving" if pinned else ""}"{attrs}>'
-            f'<td class="vcell"><a class="mono vnum" href="{esc(MLFLOW_PUBLIC_URL)}/#/models/{esc(REGISTERED_MODEL)}/versions/{v}" '
+            f'<td class="vcell"><a class="vnum" href="{esc(MLFLOW_PUBLIC_URL)}/#/models/{esc(REGISTERED_MODEL)}/versions/{v}" '
             f'title="Mở trong MLflow">v{v}</a></td>'
-            f'<td class="idcell"><div class="mono">{esc(mvid)}</div><div class="s">{esc(kind)}{" · " if kind else ""}đăng ký {esc(when(mv["created"]))}</div></td>'
-            f'<td data-l="Trạng thái"><div>{status}</div></td>'
-            f'<td class="n" data-l="Top-1 offline"><div>{pct(t.get("offline_top1_accuracy"))} %</div></td>'
-            f'<td class="n" data-l="Throughput tối đa"><div>{bench}</div></td><td data-l="Smoke test"><div>{check}</div></td>'
-            f'<td class="act">{actions}</td></tr>')
+            f'<td class="idcell"><div class="mono" title="đăng ký {esc(when(mv["created"]))}">{esc(mvid)}</div>'
+            f'<div class="tags">{kind(mv)}{status}</div></td>'
+            f'<td class="n" data-l="Top-1"><div>{pct(t.get("offline_top1_accuracy"))} %</div></td>'
+            f'<td class="n" data-l="ảnh/s tối đa"><div>{bench}</div></td>'
+            f'<td class="n" data-l="p95"><div>{f"{p95:.2f} ms" if p95 is not None else "–"}</div></td>'
+            f'<td data-l="Smoke test"><div>{check}</div></td><td class="act">{actions}</td></tr>')
 
 
 def versions_table(versions: list[dict], serving: dict, busy: dict[int, dict], can_trigger: bool, queue: bool) -> str:
@@ -592,13 +655,10 @@ def versions_table(versions: list[dict], serving: dict, busy: dict[int, dict], c
         body = '<p class="empty">Chưa có Model version nào. Đăng ký bằng <code>scripts/register_model_version.py</code>.</p>'
     else:
         rows = "".join(version_row(mv, serving, busy.get(mv["version"]), can_trigger, queue) for mv in ordered)
-        body = ('<div class="panel tw"><table class="versions"><thead><tr><th>Version</th><th>Model version</th><th>Trạng thái</th>'
-                '<th class="n">Top-1 offline</th><th class="n">Throughput tối đa (ảnh/s)</th><th>Smoke test</th><th></th></tr></thead>'
-                f'<tbody>{rows}</tbody></table></div>')
-        if any(is_placeholder(mv) for mv in ordered):
-            body += ('<p class="foot">Placeholder: chỉ để thử pipeline, không đưa vào report và không dùng để so sánh. '
-                     'Xếp cuối bảng.</p>')
-    aside = f'{len(versions)} version trong registry <code>{esc(REGISTERED_MODEL)}</code>'
+        body = ('<div class="panel tw"><table class="versions"><thead><tr><th>Version</th><th>Model version</th>'
+                '<th class="n">Top-1</th><th class="n">ảnh/s tối đa</th><th class="n" title="p95 latency, concurrency 1, batch 1">p95</th>'
+                f'<th title="Top-1 qua Triton so với offline">Smoke test</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>')
+    aside = f'{logo("mlflow")}<code>{esc(REGISTERED_MODEL)}</code> · {len(versions)} version'
     return f'<section id="versions">{heading("Model versions", aside)}{body}</section>'
 
 
@@ -623,7 +683,7 @@ def compare(versions: list[dict]) -> str:
         top1, tp = num(t.get("offline_top1_accuracy")), num(t.get("benchmark.max_images_per_s"))
         p95, vram = num(t.get("benchmark.p95_ms_c1_b1")), num(t.get("benchmark.gpu_vram_peak_mib"))
         if mv is base:
-            delta = speed = '<span class="ref">mốc</span>'
+            delta = speed = '<span class="ref" title="Mốc so sánh">mốc</span>'
         elif ph or not base:
             delta = speed = '<span class="muted">–</span>'
         else:
@@ -634,18 +694,17 @@ def compare(versions: list[dict]) -> str:
                 delta = '<span class="muted">–</span>'
             speed = f'<span class="speed">×{tp / b_tp:.2f}</span>' if tp and b_tp else '<span class="muted">–</span>'
         thr = (f'<div class="hbar"><span style="width:{tp / max_tp * 100:.1f}%"></span></div>{tp:,.0f}' if tp
-               else '<span class="muted">chưa đo</span>')
-        rows.append(f'<tr{" class=ph" if ph else ""}><td><span class="mono">v{mv["version"]}</span> '
-                    f'<span class="muted">{esc(precision_of(t))} · {esc(variant_of(t))}</span></td>'
+               else '<span class="muted">–</span>')
+        rows.append(f'<tr{" class=ph" if ph else ""}><td><span class="tags"><b>v{mv["version"]}</b>{kind(mv)}</span></td>'
                     f'<td class="n">{f"{top1 * 100:.2f} %" if top1 is not None else "–"}</td><td class="n">{delta}</td>'
                     f'<td class="n thr">{thr}</td><td class="n">{speed}</td>'
                     f'<td class="n">{f"{p95:.2f}" if p95 is not None else "–"}</td>'
                     f'<td class="n">{f"{vram:,.0f}" if vram is not None else "–"}</td></tr>')
-    aside = (f"Δ và × so với baseline FP32 v{base['version']}" if base else "Chưa có baseline FP32 đã benchmark để so sánh")
-    return (f'<section>{heading("So sánh các version", aside + " · placeholder không so sánh")}<div class="panel tw"><table>'
-            '<thead><tr><th>Version</th><th class="n">Top-1 offline</th><th class="n">Δ Top-1</th>'
-            '<th class="n">Throughput tối đa (ảnh/s)</th><th class="n">× baseline</th><th class="n">p95 c1·b1 (ms)</th>'
-            f'<th class="n">VRAM đỉnh (MiB)</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div></section>')
+    aside = f"mốc: baseline FP32 v{base['version']}" if base else "Chưa có baseline FP32 đã benchmark"
+    return (f'<section>{heading("So sánh các version", aside)}<div class="panel tw"><table>'
+            '<thead><tr><th>Version</th><th class="n">Top-1</th><th class="n">Δ Top-1</th>'
+            '<th class="n">ảnh/s tối đa</th><th class="n">× baseline</th><th class="n">p95 (ms)</th>'
+            f'<th class="n">VRAM (MiB)</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div></section>')
 
 
 N_COLORS = 6  # --c1 … --c6 in CSS (categorical palette, light and dark)
@@ -720,7 +779,7 @@ def tradeoff_svg(pts: list[tuple[dict, float, float]], colors: dict[int, str], w
                      f'<text class="yl" x="{left - 8}" y="{y(val) + 4:.1f}">{val:.0f}%</text>')
         xv = xmax * i / 4
         parts.append(f'<text class="xl" x="{x(xv):.1f}" y="{h - bottom + 18}">{esc(short_k(xv))}</text>')
-    parts.append(f'<text class="al" x="{(left + w - right) / 2:.0f}" y="{h - 4}">throughput tối đa (ảnh/s)</text>')
+    parts.append(f'<text class="al" x="{(left + w - right) / 2:.0f}" y="{h - 4}">ảnh/s tối đa</text>')
     for mv, a, tp in sorted(pts, key=lambda p: p[0]["version"]):
         cx, cy, color, ph = x(tp), y(a), colors.get(mv["version"], "var(--c1)"), is_placeholder(mv)
         anchor, dx = ("end", -10) if cx > w * 0.62 else ("start", 10)
@@ -738,8 +797,8 @@ def tradeoff_chart(versions: list[dict], colors: dict[int, str]) -> str:
     pts = [(mv, a * 100, tp) for mv, a, tp in pts if a is not None and tp]
     if not pts:
         return ""
-    return (f'<figure class="chart"><figcaption><b>Top-1 so với throughput</b><span>mỗi điểm là một version · '
-            f'trên cùng bên phải là tốt nhất</span></figcaption>'
+    return (f'<figure class="chart"><figcaption><b>Top-1 so với throughput</b><span title="Mỗi điểm là một version; '
+            f'càng lên trên và sang phải càng tốt">↗ càng tốt</span></figcaption>'
             f'{tradeoff_svg(pts, colors, 1100, 230, "only-wide")}{tradeoff_svg(pts, colors, 600, 380, "only-narrow")}</figure>')
 
 
@@ -759,7 +818,8 @@ def charts(versions: list[dict], metrics: dict[int, dict[str, float]]) -> str:
     a = line_chart("Throughput", "ảnh/s · batch 8", throughput, short_k, lambda v: f"{v:,.0f} ảnh/s")
     b = line_chart("Latency p95", "ms · batch 1", latency, lambda v: f"{v:.3g}", lambda v: f"{v:.2f} ms")
     cells = (f'<div class="panel pad wide">{trade}</div>' if trade else "") + "".join(f'<div class="panel pad">{c}</div>' for c in (a, b) if c)
-    aside = "Perf Analyzer trên NVIDIA L4 · trung bình 3 lần đo mỗi điểm · nét đứt: placeholder"
+    aside = (f'<span title="Perf Analyzer trên NVIDIA L4, trung bình 3 lần đo mỗi điểm; nét đứt là placeholder">'
+             f'{logo("nvidia")}Perf Analyzer · L4</span>')
     return f'<section>{heading("Kết quả benchmark", aside)}<div class="charts">{cells}</div></section>'
 
 
@@ -768,18 +828,10 @@ def timeline(runs: list[dict]) -> str:
         return '<tr><td colspan="5" class="muted">Chưa có lần chạy nào.</td></tr>'
     items = []
     for d in runs[:8]:
-        if d["status"] in ACTIVE_STATUSES:
-            st = "run"
-            label = "Đang chạy" if d["status"] == "in_progress" else "Đang xếp hàng"
-            dur = duration(d["started"])
-        else:
-            c = d["conclusion"]
-            st = "ok" if c == "success" else ("off" if c in ("cancelled", "skipped") else "bad")
-            label = {"success": "Thành công", "failure": "Lỗi", "cancelled": "Đã huỷ", "skipped": "Bỏ qua",
-                     "timed_out": "Quá giờ"}.get(c, c or d["status"])
-            dur = duration(d["started"], d["updated"])
-        items.append(f'<tr class="{st}"><td>{sdot(st)}{esc(label)}</td><td><a href="{esc(d["url"])}">{esc(run_title(d))}</a></td>'
-                     f'<td>{who(d)}</td><td class="nowrap">{esc(when(d["created"]))} <span class="muted">· {esc(ago(d["created"]))}</span></td>'
+        active = d["status"] in ACTIVE_STATUSES
+        dur = duration(d["started"]) if active else duration(d["started"], d["updated"])
+        items.append(f'<tr><td class="bcell">{run_badge(d)}</td><td><a class="rn" href="{esc(d["url"])}">{run_name(d)}</a></td>'
+                     f'<td>{who(d)}</td><td title="{esc(when(d["created"]))} (giờ Việt Nam)">{esc(ago(d["created"]))}</td>'
                      f'<td class="n">{esc(dur)}</td></tr>')
     return "".join(items)
 
@@ -796,12 +848,13 @@ DARK_VARS = ("--bg:#121212;--surface:#1c1c1c;--surface-2:#222;--line:#333;--line
              "--muted:#c6c6c6;--faint:#8d8d8d;--accent:#4589ff;--accent-fg:#fff;--accent-hover:#5c97ff;--link:#78a9ff;"
              "--hi:#1b2534;--ok:#42be65;--warn:#f1c21b;--bad:#ff8389;--c0:#6f6f6f;"
              "--c1:#4589ff;--c2:#42be65;--c3:#a56eff;--c4:#ff832b;--c5:#08bdba;--c6:#ff8389;color-scheme:dark")
+DARK_EXTRA = ".lg-onnx{fill:#5b8def}"  # the ONNX blue is too dark on a dark background
 SANS = '"IBM Plex Sans",-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif'
 MONO = '"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'
 CSS = (
     f":root{{{LIGHT_VARS}}}"
-    f":root[data-theme=dark]{{{DARK_VARS}}}"
-    f"@media (prefers-color-scheme:dark){{:root:not([data-theme=light]){{{DARK_VARS}}}}}"
+    f":root[data-theme=dark]{{{DARK_VARS}}}:root[data-theme=dark] {DARK_EXTRA}"
+    f"@media (prefers-color-scheme:dark){{:root:not([data-theme=light]){{{DARK_VARS}}}:root:not([data-theme=light]) {DARK_EXTRA}}}"
     """
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -809,19 +862,23 @@ body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 SANS;font-feat
 a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 code{font:12.5px MONO;background:var(--surface-2);border:1px solid var(--line);border-radius:3px;padding:0 4px}
 .mono{font-family:MONO;font-size:13px}
-.muted{color:var(--muted)}span.ok{color:var(--ok)}span.bad{color:var(--bad)}.nowrap{white-space:nowrap}
-.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.muted{color:var(--muted)}span.ok{color:var(--ok)}span.bad{color:var(--bad)}
+[title]{text-decoration:none}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px}
+.lg{width:16px;height:16px;flex:none;fill:var(--b,currentColor);vertical-align:-3px}
 .wrap{max-width:1240px;margin:0 auto;padding:0 24px}
 
 /* top bar: always dark, like most internal consoles */
 .top{background:#161616;color:#f4f4f4;border-bottom:1px solid var(--line)}
 .top-in{display:flex;align-items:center;gap:28px;height:48px}
-.brand{font-weight:600;white-space:nowrap;color:#f4f4f4}.brand span{color:#6f6f6f;font-weight:400;margin:0 6px}.brand em{font-style:normal;font-weight:400}
+.brand{display:flex;align-items:center;gap:8px;font-weight:600;white-space:nowrap;color:#f4f4f4}
+.brand svg{width:20px;height:20px}.brand em{font-style:normal;font-weight:400;color:#a8a8a8}
 .links{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
-.links a{color:#c6c6c6;padding:0 10px;height:48px;display:flex;align-items:center;white-space:nowrap}
+.links a{color:#c6c6c6;padding:0 10px;height:48px;display:flex;align-items:center;gap:7px;white-space:nowrap}
 .links a:hover{color:#fff;background:#262626;text-decoration:none}
-.me{display:flex;align-items:center;gap:14px;color:#c6c6c6;font-size:13px;white-space:nowrap}
-.me .env{font-family:MONO;font-size:12px;color:#8d8d8d}
+.links .lg-github{fill:#c6c6c6}
+.me{display:flex;align-items:center;gap:12px;color:#c6c6c6;font-size:13px;white-space:nowrap}
+.me .uname{display:flex;align-items:center;gap:6px}
 .tbtn{background:none;border:0;color:#c6c6c6;width:32px;height:32px;border-radius:4px;display:grid;place-items:center;cursor:pointer}
 .tbtn:hover{background:#262626;color:#fff}
 .i-sun{display:none}
@@ -829,62 +886,110 @@ code{font:12.5px MONO;background:var(--surface-2);border:1px solid var(--line);b
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .i-sun{display:block}:root:not([data-theme=light]) .i-moon{display:none}}
 
 /* page header */
-.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:24px 0 16px}
-.crumb{font-size:12px;color:var(--muted);margin-bottom:2px}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:22px 0 14px}
 h1{font-size:22px;line-height:1.25;font-weight:600;margin:0}
-.meta{color:var(--muted);font-size:13px;margin-top:4px}
-.head-r{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted);white-space:nowrap}
-.countdown{font-variant-numeric:tabular-nums}
+.stack{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px;font-size:13px;color:var(--muted)}
+.stack span{display:inline-flex;align-items:center;gap:6px;cursor:help}
+.head-r{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted);white-space:nowrap}
+.countdown{display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;cursor:help}
+.countdown .ic{width:14px;height:14px}
+.lbtn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border:1px solid var(--line-2);border-radius:4px;
+  background:var(--surface);color:var(--fg);font-size:13px}
+.lbtn:hover{background:var(--surface-2);text-decoration:none}.lbtn .i-ext{width:13px;height:13px;color:var(--faint)}
 
 main{padding-bottom:32px}
-section{margin-top:28px}
+section{margin-top:26px}
 .sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:8px}
 h2{font-size:15px;font-weight:600;margin:0}
-.aside{font-size:12px;color:var(--muted);text-align:right}.aside b{color:var(--fg);font-weight:600}
+.aside{font-size:12px;color:var(--muted);text-align:right;display:flex;align-items:center;gap:6px}
+.aside b{color:var(--fg);font-weight:600}.aside span{display:inline-flex;align-items:center;gap:6px}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:4px}
 .panel.pad{padding:16px}
 .tw{overflow-x:auto}
-.foot{font-size:12px;color:var(--muted);margin:8px 0 0}
 .empty{background:var(--surface);border:1px dashed var(--line-2);border-radius:4px;padding:24px;color:var(--muted);margin:0}
 
 /* notices */
-.flash{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px;
-  padding:10px 14px;margin-bottom:8px;font-size:13px}
-.flash b{font-weight:600;margin-right:6px}.flash.ok{border-left-color:var(--ok)}.flash.bad{border-left-color:var(--bad)}
-.flash.info{border-left-color:var(--faint)}
+.flash{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);
+  border-radius:4px;padding:8px 12px;margin-bottom:8px;font-size:13px}
+.flash b{font-weight:600}.flash.ok{border-left-color:var(--ok)}.flash.ok .ic{color:var(--ok)}
+.flash.bad{border-left-color:var(--bad)}.flash.bad .ic{color:var(--bad)}.flash.info{border-left-color:var(--faint);cursor:help}
 
 /* summary strip */
 .summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--surface);border:1px solid var(--line);border-radius:4px}
 .cell{padding:14px 16px;min-width:0}.cell+.cell{border-left:1px solid var(--line)}
-.cell .k{font-size:12px;color:var(--muted)}
-.cell .v{font-size:17px;font-weight:600;margin-top:4px;display:flex;align-items:center;gap:8px;min-width:0}
+.cell .k{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:7px}
+.cell .v{font-size:17px;font-weight:600;margin-top:6px;display:flex;align-items:center;gap:8px;min-width:0}
 .cell .v .mono{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cell .s{font-size:12px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis}
+.cell .s{font-size:12px;color:var(--muted);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.cell .s .ic{width:14px;height:14px}
 
-/* status dot */
+/* status dot, run badge, chips */
 .sd{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none;margin-right:7px;vertical-align:1px;background:var(--faint)}
-.cell .sd{margin-right:0}
+.cell .sd,.pt-st .sd{margin-right:0}
 .sd.ok{background:var(--ok)}.sd.warn,.sd.reg{background:var(--warn)}.sd.run{background:var(--accent)}.sd.bad{background:var(--bad)}
 .sd.todo{background:none;box-shadow:inset 0 0 0 1.5px var(--line-2)}
+.rb{width:18px;height:18px;border-radius:50%;display:inline-grid;place-items:center;flex:none;vertical-align:middle;cursor:help}
+.rb .ic{width:12px;height:12px;stroke-width:3}
+.rb.ok{background:var(--ok);color:#fff}.rb.bad{background:var(--bad);color:#fff}
+.rb.off{color:var(--faint)}.rb.off .ic{width:18px;height:18px;stroke-width:1.75}.rb .spin.sm{margin:0}
+.tags{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.tags b{color:var(--fg);font-weight:600;font-size:13px}
+.pc{font:600 11px/17px MONO;padding:0 5px;border-radius:3px;border:1px solid var(--line-2);color:var(--muted)}
+.pc-fp16{color:var(--c1);border-color:currentColor}.pc-int8{color:var(--c3);border-color:currentColor}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:17px;color:var(--muted);border:1px dashed var(--line-2);
+  border-radius:3px;padding:0 5px;cursor:help}
+.tag .ic{width:12px;height:12px}
+.pill{display:inline-flex;align-items:center;font-size:12px;line-height:18px;padding:0 8px;border-radius:10px;border:1px solid var(--line-2);color:var(--muted)}
+.pill.ok{color:var(--ok);border-color:currentColor}.pill.run{color:var(--accent);border-color:currentColor}
+.pill .sd{margin-right:5px}.pill .spin.sm{margin-right:5px}
+.who{display:inline-flex;align-items:center;gap:5px;cursor:help;white-space:nowrap}
+.who>.ic{width:14px;height:14px;color:var(--faint)}
+.src{display:inline-flex;opacity:.75}.src .lg,.src .ic{width:13px;height:13px}
+
+/* deployment flow */
+.flow{list-style:none;margin:0;padding:18px 20px 14px;display:flex;align-items:flex-start}
+.node{display:flex;align-items:center;flex:1}.node:last-child{flex:0}
+.node::after{content:"";flex:1;height:2px;background:var(--line);margin:0 10px;transform:translateY(-12px)}
+.node:last-child::after{display:none}.node.done::after{background:var(--ok)}
+.node a{display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--muted);text-decoration:none;min-width:72px}
+.nm{position:relative;width:44px;height:44px;border:1px solid var(--line);border-radius:8px;display:grid;place-items:center;background:var(--surface)}
+.nm .lg,.nm .ic{width:22px;height:22px}
+.node a:hover .nm{border-color:var(--line-2);background:var(--surface-2)}
+.nb{position:absolute;top:-7px;right:-7px;width:18px;height:18px;border-radius:50%;display:grid;place-items:center}
+.nb:empty{display:none}
+.node.done .nb{background:var(--ok);color:#fff}.nb .ic{width:11px;height:11px;stroke-width:3}
+.node.now .nm{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.node.now .nb{background:var(--surface)}.nb .spin.sm{margin:0}
+.nl{font-size:12px;white-space:nowrap}.node.now .nl{color:var(--fg);font-weight:600}
+
+/* plan */
+.plan-row{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.plan{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:12px 14px;cursor:help;min-width:0}
+.pt-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.plan .pt-top .lg{width:20px;height:20px}
+.plan b{display:block;font-weight:600;font-size:13px}
+.pt-n{font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plan.todo{background:none;border-style:dashed}.plan.todo .pt-top .lg{filter:grayscale(1);opacity:.4}
+.plan.todo b{color:var(--muted);font-weight:500}
 
 /* tables */
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{font-size:12px;font-weight:500;color:var(--muted);text-align:left;background:var(--surface-2);padding:8px 12px;
   border-bottom:1px solid var(--line);white-space:nowrap}
-td{padding:10px 12px;border-top:1px solid var(--line);vertical-align:top}
+th[title]{cursor:help}
+td{padding:10px 12px;border-top:1px solid var(--line);vertical-align:middle}
 tbody tr:first-child td{border-top:0}
-th.n,td.n{text-align:right;font-variant-numeric:tabular-nums}
-td .s{font-size:12px;color:var(--muted);margin-top:1px}
-tr.plan.todo td{color:var(--muted)}tr.plan.todo b{font-weight:500}
-tr.plan td b{font-weight:600}
+th.n,td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 tr.ph td{color:var(--muted)}
-.versions td{vertical-align:middle}
 .versions .vnum{font-weight:600}
+.idcell .tags{margin-top:4px}
 tr.mv.serving td{background:var(--hi)}tr.mv.serving td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+.smoke{display:inline-flex;align-items:center;gap:5px;cursor:help;white-space:nowrap}
+.smoke .ic{width:15px;height:15px;stroke-width:2.5}
 td.act{width:1%;white-space:nowrap}
-.btns{display:flex;gap:6px}.btns form{margin:0}
-.keep{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-top:6px;cursor:pointer}
-.keep input{margin:0;accent-color:var(--accent)}
+.btns{display:flex;align-items:center;gap:6px}.btns form{margin:0}
+.keep{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);height:30px;padding:0 4px;cursor:pointer}
+.keep input{margin:0;accent-color:var(--accent)}.keep .ic{width:14px;height:14px}
 .ref{display:inline-block;font-size:11px;line-height:16px;padding:0 5px;border:1px solid var(--line-2);border-radius:3px;color:var(--muted)}
 .delta.up{color:var(--ok)}.delta.flat{color:var(--muted)}.delta.down{color:var(--bad)}
 .speed{font-weight:600}
@@ -892,10 +997,13 @@ td.thr{white-space:nowrap}
 .hbar{display:inline-block;width:72px;height:6px;background:var(--surface-2);border:1px solid var(--line);margin-right:10px;vertical-align:1px}
 .hbar span{display:block;height:100%;background:var(--accent)}
 tr.ph .hbar span{background:var(--c0)}
+.history td{white-space:nowrap}.history td.bcell{width:1%;padding-right:0}
+.rn{display:inline-flex;align-items:center;gap:7px}.rn .ic{color:var(--muted)}
 
 /* buttons */
-.btn{font:inherit;font-size:13px;font-weight:500;height:30px;padding:0 12px;border-radius:4px;border:1px solid var(--line-2);
-  background:var(--surface);color:var(--fg);cursor:pointer;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:13px;font-weight:500;height:30px;padding:0 11px;
+  border-radius:4px;border:1px solid var(--line-2);background:var(--surface);color:var(--fg);cursor:pointer;white-space:nowrap}
+.btn .ic{width:15px;height:15px}
 .btn:hover{background:var(--surface-2)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 .btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
@@ -903,16 +1011,11 @@ tr.ph .hbar span{background:var(--c0)}
 .btn:focus-visible,.tbtn:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
 /* running job */
-.flow{list-style:none;margin:0;padding:12px 16px;display:flex;flex-wrap:wrap;gap:4px 0;border-bottom:1px solid var(--line);font-size:13px;color:var(--faint)}
-.flow li{display:flex;align-items:center}
-.flow li+li::before{content:"";width:28px;height:1px;background:var(--line-2);margin:0 10px}
-.fl-i{width:18px;height:18px;border-radius:50%;border:1px solid var(--line-2);display:grid;place-items:center;font-size:11px;margin-right:7px}
-.flow li.done{color:var(--muted)}.flow li.done .fl-i{border-color:var(--ok);color:var(--ok)}
-.flow li.now{color:var(--fg);font-weight:600}.flow li.now .fl-i{border-color:var(--accent);background:var(--accent);color:#fff}
-.job{padding:14px 16px}.job+.job{border-top:1px solid var(--line)}
-.job-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.job-sub{color:var(--muted);font-size:12px}
-.job-link{margin-left:auto;display:flex;align-items:center;gap:4px;font-size:13px}.job-link .ic{width:13px;height:13px}
+.job{padding:14px 20px;border-top:1px solid var(--line)}
+.job-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.job-top b{display:inline-flex;align-items:center;gap:7px}
+.job-sub{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;cursor:help}.job-sub .ic{width:14px;height:14px}
+.job-link{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:13px}
 .bar{height:3px;background:var(--surface-2);margin:12px 0 10px}.bar span{display:block;height:100%;background:var(--accent)}
 .checklist{list-style:none;margin:0;padding:0;display:grid;gap:5px;font-size:13px}
 .checklist li{display:flex;align-items:center;gap:9px;color:var(--faint)}
@@ -920,7 +1023,7 @@ tr.ph .hbar span{background:var(--c0)}
 .ck{width:16px;height:16px;display:grid;place-items:center;flex:none;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line-2)}
 .checklist li.done .ck{box-shadow:none;color:var(--ok)}.checklist li.now .ck{box-shadow:none}
 .ck .ic{width:14px;height:14px;stroke-width:2.25}
-.queued{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin-top:10px}
+.queued{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin-top:10px;cursor:help}
 .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--line-2);border-top-color:var(--accent);display:inline-block;
   flex:none;animation:spin .8s linear infinite;vertical-align:-2px}
 .spin.sm{width:12px;height:12px;margin-right:7px}.ck .spin.sm{margin:0}
@@ -932,6 +1035,7 @@ tr.ph .hbar span{background:var(--c0)}
 .chart{margin:0}
 .chart figcaption{display:flex;align-items:baseline;gap:8px;margin-bottom:8px;font-size:13px}
 .chart figcaption b{font-weight:600}.chart figcaption span{color:var(--muted);font-size:12px}
+.chart figcaption span[title]{cursor:help}
 .chart svg{display:block;width:100%;height:auto;overflow:visible}
 .gl{stroke:var(--line);stroke-width:1}.gl.base{stroke:var(--line-2)}
 .yl,.xl,.al,.pl{font-family:SANS;font-size:11px;fill:var(--faint)}
@@ -945,27 +1049,30 @@ tr.ph .hbar span{background:var(--c0)}
 .legend i{width:14px;height:0;border-top:2px solid var(--c)}.legend i.dash{border-top-style:dashed}
 .only-narrow{display:none!important}
 
-/* history */
-.history td{white-space:nowrap}
-
-footer{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:32px;padding-top:12px;
+footer{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-top:32px;padding-top:12px;
   border-top:1px solid var(--line);color:var(--faint);font-size:12px}
+footer .src-list{display:inline-flex;align-items:center;gap:8px}
 
 @media (max-width:1000px){
   .summary{grid-template-columns:repeat(2,minmax(0,1fr))}
   .cell:nth-child(3){border-left:0}.cell:nth-child(n+3){border-top:1px solid var(--line)}
-  .me .env{display:none}
+  .plan-row{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .links a span{display:none}
 }
 @media (max-width:760px){
   .wrap{padding:0 14px}
-  .hide-sm{display:none}
-  .top-in{gap:8px}.brand span,.brand em{display:none}
-  .links a{padding:0 7px;font-size:13px}
-  .me .uname{display:none}
+  .top-in{gap:10px}.brand em{display:none}
+  .links a{padding:0 9px}.links .lg{width:18px;height:18px}
+  .me .uname span{display:none}
   .page-head{flex-direction:column;align-items:flex-start;padding-top:18px}
-  h1{font-size:18px}
+  h1{font-size:19px}
+  .stack{gap:6px 14px;font-size:12px}
   .sec-head{flex-direction:column;gap:2px}.aside{text-align:left}
   .summary{grid-template-columns:1fr}.cell+.cell{border-left:0;border-top:1px solid var(--line)}
+  .plan-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .flow{padding:16px 10px 12px}.node a{min-width:0}.nm{width:38px;height:38px}.nm .lg,.nm .ic{width:20px;height:20px}
+  .node::after{margin:0 3px;transform:translateY(-11px)}.nl{font-size:11px}
+  .job{padding:12px 14px}
   .charts{grid-template-columns:1fr}
   .only-wide{display:none!important}.only-narrow{display:block!important}
   .tw table:not(.versions){min-width:560px}
@@ -983,7 +1090,7 @@ footer{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin
   table.versions td.idcell{display:inline-block;text-align:left}
   table.versions td.act{display:block;width:auto;text-align:left;padding-top:8px}
   tr.mv.serving td:first-child{box-shadow:none}tr.mv.serving{box-shadow:inset 3px 0 0 var(--accent);background:var(--hi)}
-  .btns .btn{flex:1}
+  .btns{flex-wrap:wrap}.btns form{flex:1}.btns .btn{width:100%;justify-content:center}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 """.replace("MONO", MONO).replace("SANS", SANS)
@@ -1008,15 +1115,29 @@ var every=parseInt(document.body.dataset.refresh||"0",10);
 if(every>0){
   var left=every,el=document.getElementById("countdown");
   setInterval(function(){
-    if(document.querySelector(".keep input:checked,.btn.sending")){left=every;if(el)el.textContent="Tạm dừng tự cập nhật";return}
-    left-=1;if(el)el.textContent="Tự cập nhật sau "+left+" giây";
+    if(document.querySelector(".keep input:checked,.btn.sending")){left=every;if(el)el.textContent="tạm dừng";return}
+    left-=1;if(el)el.textContent=left+" s";
     if(left<=0)location.replace(location.pathname);
   },1000);
 }
 })();"""
+MARK = ('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2.5"/>'
+        '<circle cx="12" cy="12" r="2.5" fill="currentColor"/></svg>')
 FAVICON = "data:image/svg+xml," + quote(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#161616"/>'
-    '<circle cx="16" cy="16" r="7" fill="none" stroke="#fff" stroke-width="3"/></svg>')
+    '<circle cx="16" cy="16" r="8" fill="none" stroke="#fff" stroke-width="3"/><circle cx="16" cy="16" r="3" fill="#4589ff"/></svg>')
+
+
+def stack() -> str:
+    """What the model and the platform are made of, as logos; details on hover."""
+    items = ((logo("pytorch"), "ResNet-18", "Model ResNet-18, train bằng PyTorch"),
+             (icon("images"), "CIFAR-10", "Dataset CIFAR-10: 10 lớp, ảnh 32×32"),
+             (logo("onnx"), "ONNX", "Model xuất ra ONNX, rồi build thành engine TensorRT"),
+             (logo("nvidia"), "TensorRT · Triton", "Engine TensorRT, phục vụ bằng NVIDIA Triton Inference Server"),
+             (icon("chip"), "L4", "GPU NVIDIA L4 (g6.xlarge), chỉ bật khi cần"),
+             (logo("kubernetes"), "EKS", "Kubernetes: cluster EKS apollo-mlops"),
+             (icon("cloud"), "Seoul", "AWS ap-northeast-2"))
+    return '<div class="stack">' + "".join(f'<span title="{esc(tip)}">{m}{esc(label)}</span>' for m, label, tip in items) + "</div>"
 
 
 def render(user: str, versions: list[dict], serving: dict, runs: list[dict], metrics: dict[int, dict[str, float]],
@@ -1031,38 +1152,38 @@ def render(user: str, versions: list[dict], serving: dict, runs: list[dict], met
 
     flash = ""
     if msg:
-        flash += f'<div class="flash ok"><b>Đã gửi yêu cầu.</b>{esc(msg)}</div>'
+        flash += f'<div class="flash ok">{icon("check")}<b>Đã gửi</b><span>{esc(msg)}</span></div>'
     if err:
-        flash += f'<div class="flash bad"><b>Có lỗi.</b>{esc(err)}</div>'
+        flash += f'<div class="flash bad">{icon("x")}<b>Lỗi</b><span>{esc(err)}</span></div>'
     if not can_trigger:
-        flash += ('<div class="flash info"><b>Chế độ chỉ xem.</b>Portal chưa có GitHub token (Secret portal/portal-github) '
-                  'nên các nút Release và Benchmark đang tắt.</div>')
-    countdown = f'<span class="countdown" id="countdown">Tự cập nhật sau {refresh} giây</span>' if refresh else ""
+        flash += ('<div class="flash info" title="Portal chưa có GitHub token (Secret portal/portal-github) nên các nút '
+                  f'Release và Benchmark đang tắt">{icon("lock")}<b>Chế độ chỉ xem</b><span class="muted">thiếu GitHub token</span></div>')
+    countdown = (f'<span class="countdown" title="Trang tự cập nhật khi có tác vụ hoặc Triton đang khởi động">{icon("refresh")}'
+                 f'<span id="countdown">{refresh} s</span></span>') if refresh else ""
     refresh_attr = f' data-refresh="{refresh}"' if refresh else ""
-    mlflow_model = f"{esc(MLFLOW_PUBLIC_URL)}/#/models/{esc(REGISTERED_MODEL)}"
+    gh = f"https://github.com/{esc(GITHUB_REPO)}"
     return f"""<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{esc(REGISTERED_MODEL)} · Apollo Model Portal</title><link rel="icon" href="{FAVICON}">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <script>{THEME_JS}</script><style>{CSS}</style></head><body{refresh_attr}>
 <header class="top"><div class="wrap top-in">
-<div class="brand">Apollo<span>/</span><em>Model Portal</em></div>
-<nav class="links"><a href="{esc(MLFLOW_PUBLIC_URL)}">MLflow</a><a href="{esc(GRAFANA_URL)}">Grafana</a><a href="{esc(ARGOCD_URL)}">Argo CD</a><a href="https://github.com/{esc(GITHUB_REPO)}/actions"><span class="hide-sm">GitHub&nbsp;</span>Actions</a></nav>
-<div class="me"><span class="env">dev · ap-northeast-2</span><span class="uname">{esc(user)}</span><button id="theme" class="tbtn" type="button" title="Đổi giao diện sáng / tối" aria-label="Đổi giao diện sáng / tối">{icon("moon")}{icon("sun")}</button></div>
+<div class="brand">{MARK}Apollo<em>Model Portal</em></div>
+<nav class="links"><a href="{esc(MLFLOW_PUBLIC_URL)}" title="MLflow">{logo("mlflow")}<span>MLflow</span></a><a href="{esc(GRAFANA_URL)}" title="Grafana">{logo("grafana")}<span>Grafana</span></a><a href="{esc(ARGOCD_URL)}" title="Argo CD">{logo("argo")}<span>Argo CD</span></a><a href="{gh}/actions" title="GitHub Actions">{logo("github")}<span>Actions</span></a></nav>
+<div class="me"><span class="uname" title="Đăng nhập bằng tài khoản MLflow">{icon("user")}<span>{esc(user)}</span></span><button id="theme" class="tbtn" type="button" title="Sáng / tối" aria-label="Đổi giao diện sáng / tối">{icon("moon")}{icon("sun")}</button></div>
 </div></header>
 <main class="wrap">
-<div class="page-head"><div><div class="crumb">Model Registry</div><h1>{esc(REGISTERED_MODEL)}</h1>
-<div class="meta">ResNet-18 · CIFAR-10 · Triton Inference Server trên NVIDIA L4 · EKS apollo-mlops</div></div>
-<div class="head-r">{countdown}<a href="{mlflow_model}">Mở trong MLflow</a></div></div>
+<div class="page-head"><div><h1>{esc(REGISTERED_MODEL)}</h1>{stack()}</div>
+<div class="head-r">{countdown}<a class="lbtn" href="{esc(MLFLOW_PUBLIC_URL)}/#/models/{esc(REGISTERED_MODEL)}">{logo("mlflow")}MLflow{icon("ext")}</a></div></div>
 {flash}{summary(serving, versions, active, runs, bool(msg))}
-{activity_panel(active, current_stage(active))}
-{plan_table(versions)}
+{flow_panel(active, current_stage(active))}
+{plan_progress(versions)}
 {versions_table(versions, serving, busy, can_trigger, bool(active))}
 {compare(versions)}{charts(versions, metrics)}
-<section>{heading("Lịch sử chạy", "Release và Benchmark gần đây · giờ Việt Nam (UTC+7)")}<div class="panel tw"><table class="history">
-<thead><tr><th>Kết quả</th><th>Tác vụ</th><th>Người chạy</th><th>Thời điểm</th><th class="n">Thời lượng</th></tr></thead>
+<section>{heading("Lịch sử chạy", "giờ Việt Nam (UTC+7)")}<div class="panel tw"><table class="history">
+<thead><tr><th></th><th>Tác vụ</th><th>Người chạy</th><th>Lúc</th><th class="n">Thời lượng</th></tr></thead>
 <tbody>{timeline(runs)}</tbody></table></div></section>
-<footer><span>Apollo · AIO MLOps 2026</span><span>Dữ liệu đọc trực tiếp từ MLflow Registry, GitHub Actions và Kubernetes mỗi lần tải trang</span></footer>
+<footer><span>Apollo · AIO MLOps 2026</span><span class="src-list" title="Dữ liệu đọc trực tiếp mỗi lần tải trang">Dữ liệu từ {logo("mlflow")}{logo("github")}{logo("kubernetes")}</span></footer>
 </main><script>{PAGE_JS}</script></body></html>"""
 
 
