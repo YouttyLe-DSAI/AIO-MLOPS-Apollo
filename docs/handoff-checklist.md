@@ -83,7 +83,7 @@ Mỗi mục gồm ba phần: **Đã làm**, **Kiểm tra** (ở đâu, làm gì)
 
 - Job `terraform` xanh.
 - `plan` báo `No changes`, nghĩa là hạ tầng thật khớp với code.
-- Lúc không có việc, thẻ **Triton đang phục vụ** trên Portal ở trạng thái *Đang tắt* (replicas 0) và không có node GPU nào chạy.
+- Lúc không có việc, ô **Triton đang phục vụ** trên Portal ở trạng thái *Đang tắt* (replicas 0) và không có node GPU nào chạy.
 
 ### 2.2 GitOps và Argo CD
 
@@ -139,7 +139,7 @@ Chi tiết xem [`infra/release/README.md`](../infra/release/README.md).
 **Kiểm tra**
 
 - Vào **Actions → release**. Run chạy trọn đầu tiên là [44669359621](https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo/actions/runs/44669359621) (20/11). Mở step *Release the Model version* để xem log build.
-- Thẻ **Triton đang phục vụ** trên Portal hiện tag mới (`model_version_id`). Trạng thái là *Đang phục vụ* nếu Triton đang bật, *Đang tắt* nếu replicas 0.
+- Ô **Model version** trong dải tóm tắt trên Portal hiện tag mới (`model_version_id`). Trạng thái là *Đang phục vụ* nếu Triton đang bật, *Đang tắt* nếu replicas 0.
 
 **Đúng khi**
 
@@ -211,15 +211,15 @@ Lượt này chạy từ Portal, nhưng log GitHub Actions của nó (run `45157
 **Kiểm tra**
 
 1. Mở Portal và đăng nhập.
-2. Xem mục **Tiến độ theo kế hoạch** và thẻ v2 (baseline).
+2. Xem mục **Tiến độ theo kế hoạch** và dòng v2 (baseline) trong bảng **Model versions**.
 3. Nếu muốn, bấm **Benchmark** để xem checklist tiến độ. Mỗi lần chạy giữ GPU khoảng 25 phút (khoảng 0,5 USD), nên báo nhóm trước khi bấm. Các run chạy lần lượt, không song song.
 
 **Đúng khi**
 
-- Ô **Baseline FP32** ở trạng thái "Đã benchmark", trỏ tới v2.
-- Thẻ v2 hiện Top-1 94,85 %, Triton khớp offline, tối đa 7.908 ảnh/s.
-- Trong **So sánh các version**, v2 là "mốc so sánh"; placeholder v1 không có Δ hay ×.
-- Biểu đồ độ chính xác so với tốc độ, throughput và latency theo concurrency có dữ liệu.
+- Dòng **Baseline FP32** trong **Tiến độ theo kế hoạch** ở trạng thái "Đã benchmark", trỏ tới v2.
+- Dòng v2 hiện Top-1 94,85 %, Triton khớp offline, tối đa 7.908 ảnh/s.
+- Trong **So sánh các version**, v2 được đánh dấu "mốc"; placeholder v1 không có Δ hay ×.
+- Biểu đồ Top-1 so với throughput, throughput và latency theo concurrency có dữ liệu.
 
 ### 2.7 Monitoring
 
@@ -375,9 +375,9 @@ Dành cho Hoàng và Mạnh khi đưa variant thật lên. Lệnh đầy đủ �
 | --- | --- | --- |
 | 1 | Trong repo serving: `uv run serving validate --model-version <thư mục>` | Không có lỗi contract. Thư mục có `model.onnx` và `meta.yaml` (thêm `calibration.cache` nếu là INT8) |
 | 2 | Trong repo Apollo: `python scripts/register_model_version.py <thư mục>`, với biến môi trường MLflow là tài khoản của bạn | In ra `registered resnet18-cifar10 version N` |
-| 3 | Mở Portal | Có thẻ version N với đúng `variant`, `target_precision`, Top-1 offline |
-| 4 | Bấm **Release** | Checklist chạy hết, run xanh. Thẻ **Triton đang phục vụ** hiện tag mới (`model_version_id`). Release không tự bật Triton, nên trạng thái có thể vẫn là *Đang tắt*. Lần đầu có thể mất 10–30 phút vì phải build Engine |
-| 5 | Bấm **Benchmark** (Benchmark tự release nếu bạn bỏ qua bước 4) | Trong lúc chạy, trạng thái chuyển sang *Đang phục vụ*. Run xanh trên GitHub Actions. Thẻ version có số ảnh/s và dòng "Triton khớp offline" |
+| 3 | Mở Portal | Bảng **Model versions** có dòng version N với đúng `variant`, `target_precision`, Top-1 offline |
+| 4 | Bấm **Release** | Checklist chạy hết, run xanh. Ô **Model version** trong dải tóm tắt hiện tag mới (`model_version_id`). Release không tự bật Triton, nên trạng thái có thể vẫn là *Đang tắt*. Lần đầu có thể mất 10–30 phút vì phải build Engine |
+| 5 | Bấm **Benchmark** (Benchmark tự release nếu bạn bỏ qua bước 4) | Trong lúc chạy, trạng thái chuyển sang *Đang phục vụ*. Run xanh trên GitHub Actions. Dòng của version có số ảnh/s và dòng "Triton khớp offline" |
 | 6 | Mở MLflow → experiment `benchmark` → run mới nhất | `status: completed`, `failed_points: []`, đủ 12 điểm, CV < 5 % |
 | 7 | Mở mục **So sánh các version** trên Portal | Version mới nằm cạnh các version khác trong bảng và biểu đồ |
 

@@ -182,7 +182,7 @@ def mv(version, mvid, precision, top1, variant=None, max_ips=None):
 def test_plan_progress_and_placeholder_is_never_compared(client):
     body = client.get("/", headers=AUTH).text
     # v2 has no variant tag: "baseline" comes from its model_version_id; registered but not benchmarked
-    assert "Tiến độ theo kế hoạch" in body and '<div class="plan reg">' in body
+    assert "Tiến độ theo kế hoạch" in body and '<tr class="plan reg">' in body
     assert "<b>0/5</b> đã benchmark" in body and "<b>1/5</b> đã đăng ký" in body
     # the placeholder is flagged, listed after real versions, and has no speed-up (there is no baseline FP32 yet)
     assert 'data-kind="placeholder"' in body and "chỉ để thử pipeline" in body
@@ -202,7 +202,7 @@ def test_speed_up_and_delta_against_the_baseline(client):
     assert cmp.count('class="speed"') == 1  # FP16 only: not the baseline itself, not the placeholder, not unbenchmarked
     assert "<b>2/5</b> đã benchmark" in body and "<b>3/5</b> đã đăng ký" in body
     # accuracy-vs-throughput chart: one point per benchmarked version, in both layouts
-    assert body.count('class="dot-pt') == 6 and "Độ chính xác so với tốc độ" in body
+    assert body.count('class="dot-pt') == 6 and "Top-1 so với throughput" in body
     # real versions first, placeholder last
     cards = body[body.index('id="versions"'):]
     assert cards.index("resnet18-distilled-int8-v1") < cards.index("resnet18-baseline-fp32-v1") < cards.index("resnet18-placeholder-fp32-v1")
