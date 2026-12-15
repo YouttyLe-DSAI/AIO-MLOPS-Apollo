@@ -16,23 +16,28 @@ flowchart LR
     C --> X[Export ONNX + offline eval]
   end
   subgraph GH["GitHub"]
-    GA[GitHub Actions<br/>test / release]
+    GA[GitHub Actions<br/>release / benchmark]
     GR[GitOps repo<br/>envs/dev]
   end
+  P[Model Portal<br/>chọn version, bấm Release/Benchmark]
   subgraph AWS["AWS ap-northeast-2 (Seoul)"]
     MF[MLflow<br/>runs · registry · S3]
     ECR[ECR<br/>resnet18-triton]
     subgraph EKS["EKS apollo-mlops"]
-      B[TensorRT Engine build<br/>GPU runner trên L4]
+      B[Release Job trên L4<br/>trtexec → image Triton]
       TR[Triton Inference Server<br/>GPU L4]
-      PA[Perf Analyzer]
+      PA[Benchmark Job<br/>Smoke test + Perf Analyzer<br/>node loadgen riêng]
       OB[Observability<br/>DCGM · Alloy · Grafana]
       AC[Argo CD]
     end
   end
-  X -- log runs + ONNX --> MF
+  X -- đăng ký Model version --> MF
+  MF -- danh sách version --> P
+  P -- workflow_dispatch --> GA
   MF -- Model version --> B
-  GA -- chạy job GPU --> B
+  GA -- chạy Job trên EKS --> B
+  GA -- chạy Job trên EKS --> PA
+  PA -- kết quả benchmark --> MF
   B -- Serving image --> ECR
   GA -- commit image tag --> GR
   GR -- watch --> AC
@@ -41,6 +46,8 @@ flowchart LR
   PA -- tải benchmark --> TR
   TR -. metrics .-> OB
 ```
+
+Chi tiết từng bước (đăng ký version, release, benchmark, monitoring): [`docs/platform-workflow.md`](docs/platform-workflow.md).
 
 > Sơ đồ gốc (bản vẽ của nhóm) vẫn ghi region `ap-southeast-1`. Hạ tầng thực tế chạy ở **`ap-northeast-2` (Seoul)**, vì Singapore không có GPU L4 và Sydney hết hàng L4 (xem [`infra/terraform/README.md`](infra/terraform/README.md)).
 
@@ -73,19 +80,23 @@ AIO-MLOPS-Apollo/
 
 Mỗi thư mục có `README.md` ngắn mô tả phải đặt gì vào đó.
 
-## Trạng thái (cập nhật 11/11/2026)
+## Trạng thái (cập nhật 15/12/2026)
+
+Nền tảng đã chạy trọn một vòng (MLflow → TensorRT → Triton trên L4 → benchmark → MLflow → Portal) với **baseline thật** (Model version v2). Các variant FP16, INT8, KD, pruning chưa có. Đối chiếu đầy đủ với Project Handbook và cách tự kiểm tra từng phần: [`docs/handoff-checklist.md`](docs/handoff-checklist.md).
 
 | Thành phần | Trạng thái | Phụ trách |
 | --- | --- | --- |
-| Dataset split + baseline ResNet-18 (**94.85%** top-1), ONNX đã kiểm tra | ✅ Xong. Code chưa vào repo này | Hoàng |
-| Teacher ResNet-50, distillation, pruning, PTQ INT8 | ⏳ Chưa có kết quả | Mạnh |
-| Hạ tầng AWS: EKS, GPU L4, ECR, S3, budget | ✅ Đang chạy ([`infra/terraform`](infra/terraform/README.md)) | Tuấn |
-| MLflow (Postgres + S3), GitOps + Argo CD, HTTPS có đăng nhập | ✅ Đang chạy | Tuấn |
-| GPU tự scale từ 0 (Cluster Autoscaler) | 🔄 Đang làm | Tuấn |
-| GPU runner (ARC) + GitHub Actions release | ⏳ Chờ GitHub App | Tuấn |
-| Triton + Smoke test + Benchmark matrix | ✅ Chạy trên CPU · ⏳ GPU chưa chạy thật ([aio-mlops-serving](https://github.com/dauvannam1804/aio-mlops-serving)) | Nam |
-| Observability: DCGM, Alloy, Mimir/Loki/Tempo, Grafana | ⏳ | Nam |
-| Model Portal (chọn version, kích hoạt release) | ⏳ Chưa giao | Chưa có |
+| Dataset split + baseline ResNet-18 (**94.85%** top-1), ONNX đã kiểm tra | 🟡 Đã đăng ký MLflow (`resnet18-cifar10` v2, 23/11) và benchmark trên L4: Smoke test 94.85% khớp offline. Code train chưa vào repo | Hoàng |
+| TensorRT FP16, PTQ INT8, distillation, structured pruning | ⏳ Chưa có Model version trên MLflow | Mạnh |
+| Hạ tầng AWS: EKS, GPU L4, ECR, S3, budget (Terraform) | ✅ Đang chạy ([`infra/terraform`](infra/terraform/README.md)) | Tuấn |
+| MLflow, GitOps + Argo CD, HTTPS có đăng nhập | ✅ Đang chạy | Tuấn |
+| GPU và node benchmark tự bật từ 0, tự tắt khi rảnh (Cluster Autoscaler) | ✅ | Tuấn |
+| Release: GitHub Actions → build TensorRT Engine trên L4 → Triton qua GitOps | ✅ Chạy trọn vòng với placeholder | Tuấn |
+| Benchmark: Smoke test + Perf Analyzer, batch × concurrency 12 điểm, kết quả lên MLflow | ✅ Chạy đủ 12/12 điểm với placeholder (21/11) và baseline v2 (23/11: tối đa 7.908 ảnh/s, p95 1,61 ms ở c1/b1) | Tuấn, Nam |
+| Observability: DCGM, Alloy, Mimir, Loki, Grafana | ✅ Đang chạy | Tuấn |
+| Model Portal (chọn version, bấm Release / Benchmark, so sánh kết quả) | ✅ [portal.3-39-32-158.sslip.io](https://portal.3-39-32-158.sslip.io) | Tuấn |
+| Repo serving (validate Model version, Smoke test, benchmark matrix) | ✅ Ở repo riêng [aio-mlops-serving](https://github.com/dauvannam1804/aio-mlops-serving), chưa ghép vào `src/serving/` | Nam |
+| Report (DEL-05), slide (DEL-06) | ⏳ Chờ số liệu từ các Model version thật | Cả nhóm |
 
 Tiến độ chi tiết theo task: Google Sheet `AIO-MLOPS2026` của nhóm.
 
@@ -99,11 +110,15 @@ Tiến độ chi tiết theo task: Google Sheet `AIO-MLOPS2026` của nhóm.
 
 ## Dịch vụ dùng chung
 
+Tài khoản và quyền của từng người: [`docs/handoff-checklist.md` mục 0](docs/handoff-checklist.md#0-quyền-truy-cập-cần-có). Mật khẩu nhận riêng từ Tuấn, không bao giờ ghi vào repo.
+
 | Dịch vụ | Link | Ghi chú |
 | --- | --- | --- |
-| MLflow | https://mlflow.3-39-32-158.sslip.io | Mỗi người một tài khoản (hỏi Tuấn). Artifact lưu S3, upload qua MLflow |
-| Argo CD | https://argocd.3-39-32-158.sslip.io | Xem trạng thái deploy |
-| GitOps repo | https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo-gitops | Private. Cấu hình deploy cho Argo CD |
+| MLflow | https://mlflow.3-39-32-158.sslip.io | Mỗi người một tài khoản. Artifact lưu S3, upload qua MLflow |
+| Model Portal | https://portal.3-39-32-158.sslip.io | Đăng nhập bằng tài khoản MLflow |
+| Grafana | https://grafana.3-39-32-158.sslip.io | Mỗi người một tài khoản (Editor): dashboard Apollo, metric GPU, log |
+| Argo CD | https://argocd.3-39-32-158.sslip.io | Trạng thái deploy. Chỉ có tài khoản admin (Tuấn) |
+| GitOps repo | https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo-gitops | Private. Cấu hình deploy cho Argo CD, GitHub Actions tự ghi |
 | Repo serving | https://github.com/dauvannam1804/aio-mlops-serving | Private. Sẽ ghép vào `src/serving/` |
 
 Log một run lên MLflow từ máy training:
@@ -123,6 +138,8 @@ with mlflow.start_run(run_name="resnet18-seed42"):
     mlflow.log_metric("test_top1", 0.9485)
     mlflow.log_artifact("model.onnx")   # file lớn đi qua MLflow lên S3, không vào Git
 ```
+
+Log run chỉ để ghi lại thí nghiệm. Muốn một model được build TensorRT, serve và benchmark thì phải **đăng ký Model version** bằng [`scripts/register_model_version.py`](scripts/register_model_version.py), rồi bấm Release / Benchmark trên Portal: xem [`docs/platform-workflow.md`](docs/platform-workflow.md).
 
 ## Đóng góp
 
