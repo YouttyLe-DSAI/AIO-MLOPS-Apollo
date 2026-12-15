@@ -10,9 +10,11 @@ state of its own:
   fine-grained token (Actions: read and write on this repo only), mounted from Secret portal-github.
   Without that Secret the portal is read-only.
 
-The page is made for demos: serving status, the pipeline, live progress of running workflows (the
-page reloads itself while something runs), one card per Model version with its benchmark numbers,
-and comparison charts drawn from the benchmark runs in MLflow (experiment "benchmark").
+The page is made for demos: serving status, progress against the five variant groups of the Charter,
+the pipeline, live progress of running workflows (the page reloads itself while something runs), one
+card per Model version with its benchmark numbers (placeholders flagged and last), a comparison against
+the newest benchmarked baseline FP32, and charts drawn from the benchmark runs in MLflow (experiment
+"benchmark"): accuracy vs throughput, throughput and p95 latency vs concurrency.
 """
 
 from __future__ import annotations
@@ -319,19 +321,52 @@ ICONS = {
     "x": '<path d="M6 6l12 12M18 6 6 18"/>',
     "ext": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>',
     "moon": '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/>',
+    "sun": ('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2'
+            'M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
     "user": '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     "github": ('<path d="M9 19c-4 1.5-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 '
                '4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 '
                '4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>'),
     "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
     "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    "zap": '<path d="M13 3 4 14h7l-1 7 9-11h-7l1-7Z"/>',
+    "grid": ('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/>'
+             '<rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>'),
+    "share": '<circle cx="6.5" cy="7" r="3"/><circle cx="17.5" cy="17" r="2.5"/><path d="m9 9.5 6.4 5.6"/>',
+    "scissors": ('<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20'
+                 'M8.1 8.1 12 12"/>'),
 }
 FILLED_ICONS = {"play"}
+# Brand mark: a planet and its orbit (Apollo).
+MARK = ('<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="6" fill="currentColor"/>'
+        '<ellipse cx="16" cy="16" rx="13.5" ry="5.5" fill="none" stroke="currentColor" stroke-width="2" '
+        'transform="rotate(-25 16 16)" opacity=".6"/></svg>')
 
 
 def icon(name: str) -> str:
     cls = "ic f" if name in FILLED_ICONS else "ic"
-    return f'<svg class="{cls}" viewBox="0 0 24 24" aria-hidden="true">{ICONS[name]}</svg>'
+    return f'<svg class="{cls} i-{name}" viewBox="0 0 24 24" aria-hidden="true">{ICONS[name]}</svg>'
+
+
+def variant_of(tags: dict) -> str:
+    """The `variant` tag; older versions without it get it from model_version_id (resnet18-<variant>-<precision>-vN)."""
+    v = (tags.get("variant") or "").strip().lower()
+    if v:
+        return v
+    parts = (tags.get("model_version_id") or "").split("-")
+    return parts[1].lower() if len(parts) > 3 else ""
+
+
+def precision_of(tags: dict) -> str:
+    return (tags.get("target_precision") or "").strip().upper()
+
+
+def is_placeholder(mv: dict) -> bool:
+    return variant_of(mv["tags"]) == "placeholder"
+
+
+def benchmarked(mv: dict) -> bool:
+    return num(mv["tags"].get("benchmark.max_images_per_s")) is not None
 
 
 def prec_chip(precision: str) -> str:
@@ -342,12 +377,18 @@ def prec_chip(precision: str) -> str:
 
 
 def variant_chip(tags: dict) -> str:
-    return f'<span class="chip">{esc(tags["variant"])}</span>' if tags.get("variant") else ""
+    v = variant_of(tags)
+    return f'<span class="chip{" ph" if v == "placeholder" else ""}">{esc(v)}</span>' if v else ""
 
 
 def stat(label: str, value: str, unit: str, cls: str = "stat") -> str:
     small = f"<small>{esc(unit)}</small>" if unit and value != "–" else ""
     return f'<div class="{cls}"><div class="k">{esc(label)}</div><div class="v">{esc(value)}{small}</div></div>'
+
+
+def short_label(mv: dict) -> str:
+    t = mv["tags"]
+    return " · ".join(x for x in (f"v{mv['version']}", precision_of(t), variant_of(t)) if x)
 
 
 def run_title(d: dict) -> str:
@@ -422,31 +463,70 @@ def pipeline(stage: int) -> str:
     for i, (ic, name, desc) in enumerate(STAGES, 1):
         cls = "now" if i == stage else ("done" if stage and i < stage else "")
         attr = f' class="{cls}"' if cls else ""
-        out.append(f'<li{attr}><div class="st-ic">{icon(ic)}</div><div><div class="st-n">{i}. {name}</div>'
-                   f'<div class="st-d">{desc}</div></div></li>')
+        mark = icon("check") if cls == "done" else icon(ic)
+        out.append(f'<li{attr}><span class="st-dot">{mark}</span><div class="st-n"><span class="st-i">{i}</span>{name}</div>'
+                   f'<div class="st-d">{desc}</div></li>')
     return "".join(out)
+
+
+# The five groups of variants the Charter (§3) asks for: icon, name, what it is, match(variant, precision).
+PLAN = (
+    ("box", "Baseline FP32", "ResNet-18 train từ đầu, ONNX FP32", lambda v, p: v == "baseline" and p == "FP32"),
+    ("zap", "TensorRT FP16", "Baseline, engine build ở FP16", lambda v, p: v == "baseline" and p == "FP16"),
+    ("grid", "PTQ INT8", "Baseline + calibration từ ảnh train", lambda v, p: v == "baseline" and p == "INT8"),
+    ("share", "Knowledge distillation", "Student học từ teacher", lambda v, p: v.startswith(("distil", "kd"))),
+    ("scissors", "Structured pruning", "Kiến trúc nhỏ hơn, đã fine-tune", lambda v, p: v.startswith("prun")),
+)
+
+
+def plan_progress(versions: list[dict]) -> str:
+    tiles, n_bench, n_reg = [], 0, 0
+    for ic, name, desc, match in PLAN:
+        hits = [mv for mv in versions if match(variant_of(mv["tags"]), precision_of(mv["tags"]))]
+        done = [mv for mv in hits if benchmarked(mv)]
+        if done:
+            state, label, ref = "ok", "Đã benchmark", done[0]
+        elif hits:
+            state, label, ref = "reg", "Đã đăng ký, chưa benchmark", hits[0]
+        else:
+            state, label, ref = "todo", "Chưa có", None
+        n_bench += state == "ok"
+        n_reg += state != "todo"
+        link = f'<a href="#mv-{ref["version"]}">v{ref["version"]}</a>' if ref else ""
+        tiles.append(f'<div class="plan {state}"><div class="plan-ic">{icon(ic)}</div><div class="plan-n">{name}</div>'
+                     f'<div class="plan-d">{desc}</div><div class="plan-s"><span class="badge {state}">{label}</span>{link}</div></div>')
+    total = len(PLAN)
+    meter = (f'<div class="meter" role="img" aria-label="{n_bench}/{total} đã benchmark, {n_reg}/{total} đã đăng ký">'
+             f'<span class="ok" style="width:{n_bench / total * 100:.0f}%"></span>'
+             f'<span class="reg" style="width:{(n_reg - n_bench) / total * 100:.0f}%"></span></div>')
+    return (f'<section><div class="sec-head"><h2>Tiến độ theo kế hoạch</h2><p>Các nhóm variant bắt buộc (Charter §3) · '
+            f'<b>{n_bench}/{total}</b> đã benchmark · <b>{n_reg}/{total}</b> đã đăng ký</p></div>'
+            f'{meter}<div class="plans">{"".join(tiles)}</div></section>')
 
 
 def serving_card(serving: dict, versions: list[dict]) -> str:
     head = f'<div class="card-k">{icon("chip")}Triton đang phục vụ</div>'
     if "error" in serving:
-        return f'<div class="card serve off">{head}<div class="serve-id">–</div><div class="serve-note">{esc(serving["error"])}</div></div>'
+        return (f'<div class="card serve off"><div class="serve-top">{head}</div><div class="serve-id">–</div>'
+                f'<p class="serve-note">{esc(serving["error"])}</p></div>')
     tag, replicas, ready = serving.get("tag", ""), serving.get("replicas", 0), serving.get("ready", 0)
     mv = next((m for m in versions if m["tags"].get("model_version_id") == tag), None)
     t = mv["tags"] if mv else {}
     if ready:
-        state, label, note = "on", "Đang phục vụ", f"{ready}/{replicas} pod sẵn sàng trên GPU NVIDIA L4 · endpoint trong cluster: triton.serving:8000"
+        state, label, note = "on", "Đang phục vụ", "Trên GPU NVIDIA L4 · endpoint trong cluster: triton.serving:8000"
     elif replicas:
         state, label, note = "starting", "Đang khởi động", "Đang bật node GPU L4 và tải image Triton (khoảng 5–10 phút)."
     else:
-        state, label, note = "off", "Đang tắt", "replicas 0: đã trả GPU nên không tốn tiền. Benchmark (tick “Giữ Triton chạy”) sẽ bật lại."
-    chips = f'<div class="chips"><span class="chip">v{mv["version"]}</span>{prec_chip(t.get("target_precision", ""))}{variant_chip(t)}</div>' if mv else ""
+        state, label, note = "off", "Đang tắt", ("Replicas 0: đã trả GPU nên không tốn tiền. Benchmark bật lại GPU, "
+                                                 "chọn “Giữ Triton chạy” để Triton chạy tiếp sau khi đo.")
+    chips = (f'<div class="chips"><a class="chip" href="#mv-{mv["version"]}">v{mv["version"]}</a>'
+             f'{prec_chip(precision_of(t))}{variant_chip(t)}</div>') if mv else ""
     stats = (stat("Top-1 offline", pct(t.get("offline_top1_accuracy")), "%")
              + stat("Throughput tối đa", thousands(t.get("benchmark.max_images_per_s")), "ảnh/s")
-             + stat("Latency p95 · c1 b1", fixed(t.get("benchmark.p95_ms_c1_b1")), "ms")
-             + stat("Pod sẵn sàng", f"{ready}/{replicas}", ""))
-    return (f'<div class="card serve {state}">{head}<div class="serve-state"><span class="dot {state}"></span>{label}</div>'
-            f'<div class="serve-id">{esc(tag)}</div>{chips}<div class="serve-note">{esc(note)}</div>'
+             + stat("Latency p95 · c1 b1", fixed(t.get("benchmark.p95_ms_c1_b1")), "ms"))
+    return (f'<div class="card serve {state}"><div class="serve-top">{head}<span class="pill">{ready}/{replicas} pod sẵn sàng</span></div>'
+            f'<div class="serve-state"><span class="dot {state}"></span>{label}</div>'
+            f'<div class="serve-id">{esc(tag)}</div>{chips}<p class="serve-note">{esc(note)}</p>'
             f'<div class="stats">{stats}</div></div>')
 
 
@@ -482,25 +562,26 @@ def activity_card(active: list[dict], runs: list[dict], pending: bool, refresh: 
     note = f'<span class="countdown" id="countdown">Tự cập nhật sau {refresh} giây</span>' if refresh else ""
     head = f'<div class="card-k">{icon("pulse")}{"Đang chạy" if active else "Hoạt động"}{note}</div>'
     if active:
-        return f'<div class="card">{head}{"".join(job_block(d) for d in active)}</div>'
+        return f'<div class="card act">{head}{"".join(job_block(d) for d in active)}</div>'
     if pending:
         body = '<div class="idle"><span class="spin"></span>Đang chờ GitHub Actions nhận yêu cầu…</div>'
     else:
-        body = (f'<div class="idle">{icon("check")}Không có tác vụ nào đang chạy</div>'
+        body = (f'<div class="idle"><span class="idle-ic">{icon("check")}</span>Không có tác vụ nào đang chạy</div>'
                 '<p class="hint">Chọn một version bên dưới: <b>Release</b> để deploy lên Triton, '
                 '<b>Benchmark</b> để đo hiệu năng trên GPU L4.</p>')
     if runs:
         d = runs[0]
-        body += (f'<div class="last">Lần chạy gần nhất: <a href="{esc(d["url"])}">{esc(run_title(d))}</a> · '
-                 f'{status_text(d)} · {esc(ago(d["created"]))}</div>')
-    return f'<div class="card">{head}{body}</div>'
+        body += (f'<div class="last"><span class="muted">Lần chạy gần nhất</span><a href="{esc(d["url"])}">{esc(run_title(d))}</a>'
+                 f'<span>{status_text(d)} · {esc(ago(d["created"]))}</span></div>')
+    return f'<div class="card act">{head}{body}</div>'
 
 
 def version_card(mv: dict, serving: dict, busy: dict | None, can_trigger: bool, queue: bool) -> str:
     t, v = mv["tags"], mv["version"]
     mvid = t.get("model_version_id") or f"{REGISTERED_MODEL} v{v}"
+    ph = is_placeholder(mv)
     pinned = bool(t.get("model_version_id")) and serving.get("tag") == t.get("model_version_id")
-    chips = prec_chip(t.get("target_precision", "")) + variant_chip(t)
+    chips = prec_chip(precision_of(t)) + variant_chip(t)
     if pinned and serving.get("ready"):
         chips += '<span class="chip live"><span class="dot on"></span>Đang phục vụ</span>'
     elif pinned:
@@ -509,12 +590,14 @@ def version_card(mv: dict, serving: dict, busy: dict | None, can_trigger: bool, 
         chips += f'<span class="chip busy"><span class="spin sm"></span>Đang {esc(WF_LABEL.get(busy["workflow"], busy["workflow"]).lower())}</span>'
 
     tiles = stat("Top-1 offline", pct(t.get("offline_top1_accuracy")), "%", "tile")
-    if "benchmark.max_images_per_s" in t:
+    if benchmarked(mv):
         tiles += (stat("Throughput tối đa", thousands(t.get("benchmark.max_images_per_s")), "ảnh/s", "tile")
                   + stat("Latency p95 · c1 b1", fixed(t.get("benchmark.p95_ms_c1_b1")), "ms", "tile")
                   + stat("VRAM đỉnh", thousands(t.get("benchmark.gpu_vram_peak_mib")), "MiB", "tile"))
     else:
         tiles += '<div class="nobench">Chưa benchmark. Bấm <b>Benchmark</b> để đo throughput và latency trên GPU L4.</div>'
+    note = (f'<div class="ph-note">{icon("info")}<span>Placeholder: chỉ để thử pipeline, không đưa vào report '
+            'và không dùng để so sánh.</span></div>') if ph else ""
 
     meta = [f"Đăng ký {esc(when(mv['created']))}"]
     if t.get("benchmark.at"):
@@ -534,9 +617,10 @@ def version_card(mv: dict, serving: dict, busy: dict | None, can_trigger: bool, 
                  f"lên Triton (khoảng 10–30 phút).{queued}")
     bench_q = (f"Benchmark v{v} ({mvid})?\n\nBật Triton trên GPU L4, chạy smoke test và Perf Analyzer (12 cấu hình × 3 lần đo): "
                f"khoảng 30–45 phút, tốn khoảng $1 tiền GPU. Xong tự tắt GPU, trừ khi chọn “Giữ Triton chạy”.{queued}")
-    return (f'<article class="mv{" serving" if pinned else ""}" data-version="{v}">'
-            f'<div class="mv-top"><div class="mv-v">v{v}</div><div class="mv-id">{esc(mvid)}</div></div>'
-            f'<div class="chips">{chips}</div><div class="tiles">{tiles}</div>'
+    kind = ' data-kind="placeholder"' if ph else ""
+    return (f'<article class="mv{" serving" if pinned else ""}" id="mv-{v}" data-version="{v}"{kind}>'
+            f'<div class="mv-head"><div class="mv-v">v{v}</div><div class="mv-title"><div class="mv-id">{esc(mvid)}</div>'
+            f'<div class="chips">{chips}</div></div></div>{note}<div class="tiles">{tiles}</div>'
             f'<div class="mv-meta">{"".join(f"<span>{m}</span>" for m in meta)}</div>'
             f'<div class="mv-act"><div class="btns">'
             f'<form method="post" action="actions/release" data-confirm="{esc(release_q)}"><input type="hidden" name="version" value="{v}">'
@@ -548,46 +632,76 @@ def version_card(mv: dict, serving: dict, busy: dict | None, can_trigger: bool, 
             f'</div></article>')
 
 
+def baseline_ref(versions: list[dict]) -> dict | None:
+    """The reference for Δ and speed-ups: the newest benchmarked baseline FP32."""
+    return next((mv for mv in versions if variant_of(mv["tags"]) == "baseline" and precision_of(mv["tags"]) == "FP32"
+                 and benchmarked(mv)), None)
+
+
 def compare(versions: list[dict]) -> str:
-    data = [(mv, num(mv["tags"].get("offline_top1_accuracy")), num(mv["tags"].get("benchmark.max_images_per_s")),
-             num(mv["tags"].get("benchmark.p95_ms_c1_b1")), num(mv["tags"].get("benchmark.gpu_vram_peak_mib")))
-            for mv in versions]
-    if not any(top1 is not None or tp for _, top1, tp, _, _ in data):
+    rows_src = [mv for mv in versions if num(mv["tags"].get("offline_top1_accuracy")) is not None or benchmarked(mv)]
+    if not rows_src:
         return ""
-    max_tp = max((tp for _, _, tp, _, _ in data if tp), default=0)
-    base = next((tp for mv, _, tp, _, _ in data if tp and mv["tags"].get("variant") == "baseline"), None)
-    rows = ['<div class="cmp-row head"><div>Version</div><div>Độ chính xác (Top-1 offline)</div>'
-            '<div>Throughput tối đa (ảnh/s)</div><div class="cmp-n">p95 c1·b1</div><div class="cmp-n">VRAM</div></div>']
-    for mv, top1, tp, p95, vram in data:
-        t = mv["tags"]
-        if top1 is not None:
-            acc = f'<div class="bar acc"><span style="width:{top1 * 100:.1f}%"></span></div><div class="cmp-v">{top1 * 100:.2f}%</div>'
+    rows_src = [mv for mv in rows_src if not is_placeholder(mv)] + [mv for mv in rows_src if is_placeholder(mv)]
+    base = baseline_ref(versions)
+    b_top1 = num(base["tags"].get("offline_top1_accuracy")) if base else None
+    b_tp = num(base["tags"].get("benchmark.max_images_per_s")) if base else None
+    max_tp = max((num(mv["tags"].get("benchmark.max_images_per_s")) or 0 for mv in rows_src), default=0) or 1
+    rows = ['<div class="cmp-row head"><div>Version</div><div>Top-1 offline</div><div class="r">Δ Top-1</div>'
+            '<div>Throughput tối đa (ảnh/s)</div><div class="r">So với baseline</div><div class="r">p95 c1·b1</div>'
+            '<div class="r">VRAM đỉnh</div></div>']
+    for mv in rows_src:
+        t, ph = mv["tags"], is_placeholder(mv)
+        top1, tp = num(t.get("offline_top1_accuracy")), num(t.get("benchmark.max_images_per_s"))
+        p95, vram = num(t.get("benchmark.p95_ms_c1_b1")), num(t.get("benchmark.gpu_vram_peak_mib"))
+        acc = (f'<div class="bar acc"><span style="width:{top1 * 100:.1f}%"></span></div><div class="cmp-v">{top1 * 100:.2f}%</div>'
+               if top1 is not None else '<div class="bar acc"></div><div class="cmp-v muted">–</div>')
+        thr = (f'<div class="bar"><span style="width:{tp / max_tp * 100:.1f}%"></span></div><div class="cmp-v">{tp:,.0f}</div>'
+               if tp else '<div class="bar"></div><div class="cmp-v muted">chưa đo</div>')
+        if mv is base:
+            delta = speed = '<span class="ref">mốc so sánh</span>'
+        elif ph or not base:
+            delta = speed = '<span class="muted">–</span>'
         else:
-            acc = '<div class="bar acc"></div><div class="cmp-v muted">–</div>'
-        if tp:
-            speed = f'<span class="speed">×{tp / base:.2f}</span>' if base and t.get("variant") != "baseline" else ""
-            thr = f'<div class="bar"><span style="width:{tp / max_tp * 100:.1f}%"></span></div><div class="cmp-v">{tp:,.0f}{speed}</div>'
+            if top1 is not None and b_top1 is not None:
+                d = (top1 - b_top1) * 100
+                delta = f'<span class="delta {"up" if d >= 0 else "flat" if d > -1 else "down"}">{d:+.2f} pp</span>'
+            else:
+                delta = '<span class="muted">–</span>'
+            speed = f'<span class="speed">×{tp / b_tp:.2f}</span>' if tp and b_tp else '<span class="muted">–</span>'
+        rows.append(f'<div class="cmp-row{" ph" if ph else ""}"><div class="cmp-l"><b>v{mv["version"]}</b>'
+                    f'{prec_chip(precision_of(t))}{variant_chip(t)}</div>'
+                    f'<div class="cmp-b" data-l="Top-1 offline">{acc}</div><div class="r" data-l="Δ Top-1">{delta}</div>'
+                    f'<div class="cmp-b" data-l="Throughput tối đa">{thr}</div><div class="r" data-l="So với baseline">{speed}</div>'
+                    f'<div class="r num" data-l="p95 c1·b1">{f"{p95:.2f} ms" if p95 is not None else "–"}</div>'
+                    f'<div class="r num" data-l="VRAM đỉnh">{f"{vram:,.0f} MiB" if vram is not None else "–"}</div></div>')
+    hint = (f"Δ và × tính so với baseline FP32 v{base['version']}" if base else "Chưa có baseline FP32 đã benchmark để so sánh")
+    return (f'<section><div class="sec-head"><h2>So sánh các version</h2><p>{hint} · placeholder không so sánh</p></div>'
+            f'<div class="card flush cmp">{"".join(rows)}</div></section>')
+
+
+PALETTE = ("#0d9488", "#6366f1", "#d97706", "#e11d48", "#0284c7", "#9333ea")
+PLACEHOLDER_COLOR = "#94a3b8"
+
+
+def series_colors(versions: list[dict]) -> dict[int, str]:
+    """One stable colour per version across all charts; placeholders are grey."""
+    colors, i = {}, 0
+    for mv in sorted(versions, key=lambda m: m["version"]):
+        if is_placeholder(mv):
+            colors[mv["version"]] = PLACEHOLDER_COLOR
         else:
-            thr = '<div class="bar"></div><div class="cmp-v muted">chưa đo</div>'
-        p95_txt = f"{p95:.2f} ms" if p95 is not None else "–"
-        vram_txt = f"{vram:,.0f} MiB" if vram is not None else "–"
-        rows.append(f'<div class="cmp-row"><div class="cmp-l"><b>v{mv["version"]}</b>{prec_chip(t.get("target_precision", ""))}'
-                    f'<span class="muted">{esc(t.get("variant", ""))}</span></div><div class="cmp-b">{acc}</div>'
-                    f'<div class="cmp-b">{thr}</div><div class="cmp-n">{p95_txt}</div><div class="cmp-n">{vram_txt}</div></div>')
-    hint = " · ×N = nhanh gấp N lần baseline" if base else ""
-    return (f'<section><div class="sec-head"><h2>So sánh các version</h2><p>Top-1 càng cao càng chính xác, '
-            f'throughput càng dài càng nhanh{hint}</p></div><div class="card flush">{"".join(rows)}</div></section>')
+            colors[mv["version"]] = PALETTE[i % len(PALETTE)]
+            i += 1
+    return colors
 
 
-PALETTE = ("#6366f1", "#10b981", "#f59e0b", "#ef4444", "#06b6d4", "#a855f7")
-
-
-def line_chart(title: str, subtitle: str, series: list[tuple[str, str, list[tuple[int, float]]]], tick, value) -> str:
-    """Inline SVG line chart over the concurrency axis (log2), one line per Model version."""
-    values = [v for _, _, pts in series for _, v in pts]
+def line_chart(title: str, subtitle: str, series: list[tuple[str, str, list[tuple[int, float]], bool]], tick, value) -> str:
+    """Inline SVG line chart over the concurrency axis (log2), one line per Model version (dashed = placeholder)."""
+    values = [v for _, _, pts, _ in series for _, v in pts]
     if not values:
         return ""
-    w, h, left, right, top, bottom = 600, 270, 58, 18, 14, 44
+    w, h, left, right, top, bottom = 600, 280, 56, 18, 16, 46
     ymax = nice_ceil(max(values) * 1.08)
     lo, hi = math.log2(CONCURRENCY[0]), math.log2(CONCURRENCY[-1])
 
@@ -600,41 +714,91 @@ def line_chart(title: str, subtitle: str, series: list[tuple[str, str, list[tupl
     parts = []
     for i in range(5):
         val = ymax * i / 4
-        parts.append(f'<line class="gl" x1="{left}" x2="{w - right}" y1="{y(val):.1f}" y2="{y(val):.1f}"/>'
-                     f'<text class="yl" x="{left - 8}" y="{y(val) + 4:.1f}">{esc(tick(val))}</text>')
+        parts.append(f'<line class="gl{" base" if i == 0 else ""}" x1="{left}" x2="{w - right}" y1="{y(val):.1f}" y2="{y(val):.1f}"/>'
+                     f'<text class="yl" x="{left - 10}" y="{y(val) + 4:.1f}">{esc(tick(val))}</text>')
     for c in CONCURRENCY:
-        parts.append(f'<text class="xl" x="{x(c):.1f}" y="{h - bottom + 18}">{c}</text>')
+        parts.append(f'<text class="xl" x="{x(c):.1f}" y="{h - bottom + 20}">{c}</text>')
     parts.append(f'<text class="al" x="{(left + w - right) / 2:.0f}" y="{h - 6}">Số request đồng thời (concurrency)</text>')
-    for label, color, pts in series:
+    for label, color, pts, dashed in series:
         if not pts:
             continue
         points = " ".join(f"{x(c):.1f},{y(v):.1f}" for c, v in pts)
-        parts.append(f'<polyline class="ln" points="{points}" style="stroke:{color}"/>')
+        if not dashed:
+            area = f"M{x(pts[0][0]):.1f},{y(0):.1f} L{points.replace(' ', ' L')} L{x(pts[-1][0]):.1f},{y(0):.1f} Z"
+            parts.append(f'<path class="area" d="{area}" style="fill:{color}"/>')
+        parts.append(f'<polyline class="ln{" dash" if dashed else ""}" points="{points}" style="stroke:{color}"/>')
         for c, v in pts:
-            parts.append(f'<circle class="pt" cx="{x(c):.1f}" cy="{y(v):.1f}" r="4.5" style="fill:{color}">'
+            parts.append(f'<circle class="pt" cx="{x(c):.1f}" cy="{y(v):.1f}" r="4" style="fill:{color}">'
                          f'<title>{esc(label)} · concurrency {c}: {esc(value(v))}</title></circle>')
-    legend = "".join(f'<span><i style="background:{color}"></i>{esc(label)}</span>' for label, color, pts in series if pts)
+    legend = "".join(f'<span><i class="{"dash" if dashed else ""}" style="--c:{color}"></i>{esc(label)}</span>'
+                     for label, color, pts, dashed in series if pts)
     return (f'<figure class="chart"><figcaption><b>{esc(title)}</b><span>{esc(subtitle)}</span></figcaption>'
             f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="{esc(title)}">{"".join(parts)}</svg>'
             f'<div class="legend">{legend}</div></figure>')
 
 
+def tradeoff_svg(pts: list[tuple[dict, float, float]], colors: dict[int, str], w: int, h: int, cls: str) -> str:
+    left, right, top, bottom = 60, 30, 18, 48
+    xmax = nice_ceil(max(tp for _, _, tp in pts) * 1.12)
+    ymin = max(0.0, math.floor(min(a for _, a, _ in pts) / 10) * 10 - 10)
+    ymax = 100.0
+
+    def x(v: float) -> float:
+        return left + v / xmax * (w - left - right)
+
+    def y(v: float) -> float:
+        return top + (1 - (v - ymin) / (ymax - ymin)) * (h - top - bottom)
+
+    parts = []
+    for i in range(5):
+        val = ymin + (ymax - ymin) * i / 4
+        parts.append(f'<line class="gl{" base" if i == 0 else ""}" x1="{left}" x2="{w - right}" y1="{y(val):.1f}" y2="{y(val):.1f}"/>'
+                     f'<text class="yl" x="{left - 10}" y="{y(val) + 4:.1f}">{val:.0f}%</text>')
+        xv = xmax * i / 4
+        parts.append(f'<text class="xl" x="{x(xv):.1f}" y="{h - bottom + 20}">{esc(short_k(xv))}</text>')
+    parts.append(f'<text class="al" x="{(left + w - right) / 2:.0f}" y="{h - 6}">Throughput tối đa (ảnh/s)</text>')
+    for mv, a, tp in sorted(pts, key=lambda p: p[0]["version"]):
+        cx, cy, color, ph = x(tp), y(a), colors.get(mv["version"], PALETTE[0]), is_placeholder(mv)
+        anchor, dx = ("end", -14) if cx > w * 0.62 else ("start", 14)
+        parts.append(f'<circle class="dot-pt{" ph" if ph else ""}" cx="{cx:.1f}" cy="{cy:.1f}" r="{8 if w >= 1000 else 10}" style="--c:{color}">'
+                     f'<title>{esc(short_label(mv))}: Top-1 {a:.2f}% · {tp:,.0f} ảnh/s</title></circle>'
+                     f'<text class="pl{" ph" if ph else ""}" x="{cx + dx:.1f}" y="{cy + 4:.1f}" text-anchor="{anchor}">'
+                     f'{esc(short_label(mv))}</text>')
+    return (f'<svg class="{cls}" viewBox="0 0 {w} {h}" role="img" aria-label="Độ chính xác so với tốc độ">'
+            f'{"".join(parts)}</svg>')
+
+
+def tradeoff_chart(versions: list[dict], colors: dict[int, str]) -> str:
+    """Accuracy vs maximum throughput, one point per benchmarked version: the compression trade-off."""
+    pts = [(mv, num(mv["tags"].get("offline_top1_accuracy")), num(mv["tags"].get("benchmark.max_images_per_s")))
+           for mv in versions]
+    pts = [(mv, a * 100, tp) for mv, a, tp in pts if a is not None and tp]
+    if not pts:
+        return ""
+    return (f'<figure class="chart"><figcaption><b>Độ chính xác so với tốc độ</b><span>mỗi điểm là một version · '
+            f'càng lên trên, sang phải càng tốt ↗</span></figcaption>'
+            f'{tradeoff_svg(pts, colors, 1000, 300, "only-wide")}{tradeoff_svg(pts, colors, 600, 400, "only-narrow")}</figure>')
+
+
 def charts(versions: list[dict], metrics: dict[int, dict[str, float]]) -> str:
+    colors = series_colors(versions)
     throughput, latency = [], []
-    benchmarked = sorted((mv for mv in versions if metrics.get(mv["version"])), key=lambda mv: mv["version"])
-    for i, mv in enumerate(benchmarked):
-        m, t = metrics[mv["version"]], mv["tags"]
-        label = " · ".join(x for x in (f"v{mv['version']}", t.get("target_precision", ""), t.get("variant", "")) if x)
-        color = PALETTE[i % len(PALETTE)]
-        throughput.append((label, color, [(c, m[f"c{c}_b8.images_per_s"]) for c in CONCURRENCY if f"c{c}_b8.images_per_s" in m]))
-        latency.append((label, color, [(c, m[f"c{c}_b1.p95_latency_ms"]) for c in CONCURRENCY if f"c{c}_b1.p95_latency_ms" in m]))
-    if not any(pts for _, _, pts in throughput + latency):
+    benchmarked_mv = sorted((mv for mv in versions if metrics.get(mv["version"])),
+                            key=lambda mv: (is_placeholder(mv), mv["version"]))
+    for mv in benchmarked_mv:
+        m, ph = metrics[mv["version"]], is_placeholder(mv)
+        label, color = short_label(mv), colors[mv["version"]]
+        throughput.append((label, color, [(c, m[f"c{c}_b8.images_per_s"]) for c in CONCURRENCY if f"c{c}_b8.images_per_s" in m], ph))
+        latency.append((label, color, [(c, m[f"c{c}_b1.p95_latency_ms"]) for c in CONCURRENCY if f"c{c}_b1.p95_latency_ms" in m], ph))
+    trade = tradeoff_chart(versions, colors)
+    if not trade and not any(pts for _, _, pts, _ in throughput + latency):
         return ""
     a = line_chart("Throughput", "ảnh/giây · batch 8 · càng cao càng tốt", throughput, short_k, lambda v: f"{v:,.0f} ảnh/s")
     b = line_chart("Latency p95", "mili-giây · batch 1 · càng thấp càng tốt", latency, lambda v: f"{v:.3g}", lambda v: f"{v:.2f} ms")
+    cells = (f'<div class="card wide">{trade}</div>' if trade else "") + "".join(f'<div class="card">{c}</div>' for c in (a, b) if c)
     return (f'<section><div class="sec-head"><h2>Kết quả benchmark</h2><p>Perf Analyzer trên GPU NVIDIA L4 · mỗi điểm là '
-            f'trung bình 3 lần đo · rê chuột lên điểm để xem số</p></div>'
-            f'<div class="charts"><div class="card">{a}</div><div class="card">{b}</div></div></section>')
+            f'trung bình 3 lần đo · rê chuột lên điểm để xem số · nét đứt là placeholder</p></div>'
+            f'<div class="charts">{cells}</div></section>')
 
 
 def timeline(runs: list[dict]) -> str:
@@ -660,163 +824,261 @@ def timeline(runs: list[dict]) -> str:
     return "".join(items)
 
 
-DARK_VARS = ("--bg:#0a0f1d;--surface:#111827;--surface-2:#172135;--fg:#e6eaf2;--muted:#8d9ab3;--line:#253150;"
-             "--accent:#8b93ff;--accent-soft:#1e2452;--ok:#34d399;--ok-soft:#0d2a22;--warn:#fbbf24;--warn-soft:#2b2311;"
-             "--bad:#f87171;--bad-soft:#2e1618;--shadow:0 1px 2px rgba(0,0,0,.35),0 10px 30px rgba(0,0,0,.25);color-scheme:dark")
+LIGHT_VARS = ("--bg:#f4f5f7;--surface:#fff;--surface-2:#f8f9fa;--fg:#0d1117;--muted:#5c6573;--faint:#9aa3af;"
+              "--line:#e3e6ea;--line-2:#eceef1;--accent:#0f766e;--accent-fg:#fff;--accent-ink:#0f766e;--accent-soft:#e1f3ef;"
+              "--ok:#15803d;--ok-soft:#e5f4e9;--warn:#b45309;--warn-soft:#fbf0de;--bad:#dc2626;--bad-soft:#fdecec;"
+              "--shadow:0 1px 2px rgba(13,17,23,.04),0 6px 18px rgba(13,17,23,.04);--moon:inline;--sun:none;color-scheme:light")
+DARK_VARS = ("--bg:#0b0e13;--surface:#12161d;--surface-2:#171c24;--fg:#e8ecf1;--muted:#98a2b3;--faint:#5f6b7c;"
+             "--line:#252c37;--line-2:#1c222b;--accent:#2dd4bf;--accent-fg:#042521;--accent-ink:#5eead4;--accent-soft:#0e2a27;"
+             "--ok:#4ade80;--ok-soft:#10261a;--warn:#fbbf24;--warn-soft:#2a2110;--bad:#f87171;--bad-soft:#2c1517;"
+             "--shadow:0 1px 2px rgba(0,0,0,.3);--moon:none;--sun:inline;color-scheme:dark")
+MONO = '"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'
 CSS = (
-    ":root{--bg:#f3f5fa;--surface:#fff;--surface-2:#f7f8fc;--fg:#0f172a;--muted:#64748b;--line:#e3e8f0;"
-    "--accent:#4f46e5;--accent-soft:#eef0ff;--ok:#059669;--ok-soft:#e8f8f1;--warn:#d97706;--warn-soft:#fff6e6;"
-    "--bad:#dc2626;--bad-soft:#fdeeee;--shadow:0 1px 2px rgba(15,23,42,.05),0 6px 20px rgba(15,23,42,.06);color-scheme:light}"
+    ":root{" + LIGHT_VARS + "}"
     "@media (prefers-color-scheme:dark){:root:not([data-theme=light]){" + DARK_VARS + "}}"
     ":root[data-theme=dark]{" + DARK_VARS + "}"
     """
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 "Be Vietnam Pro",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
-a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
-code{font:12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 "Be Vietnam Pro",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--accent-ink);text-decoration:none}a:hover{text-decoration:underline}
+code{font:12.5px MONO;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+b{font-weight:650}
 .ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .ic.f{fill:currentColor;stroke:none}
-.wrap{max-width:1240px;margin:0 auto;padding-left:20px;padding-right:20px}
-.top{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:saturate(1.4) blur(12px);border-bottom:1px solid var(--line)}
-.top-in{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;min-height:64px;padding-top:10px;padding-bottom:10px}
-.brand{display:flex;align-items:center;gap:12px;margin-right:auto}
-.logo{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:19px;background:linear-gradient(135deg,#6366f1,#06b6d4);box-shadow:0 6px 16px rgba(79,70,229,.35)}
-.name{font-weight:800;font-size:17px;letter-spacing:-.01em}.name span{color:var(--accent)}
-.sub{font-size:12.5px;color:var(--muted)}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.muted{color:var(--muted)}
+.wrap{max-width:1200px;margin:0 auto;padding-left:24px;padding-right:24px}
+
+.top{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 84%,transparent);backdrop-filter:saturate(1.3) blur(14px);-webkit-backdrop-filter:saturate(1.3) blur(14px);border-bottom:1px solid var(--line)}
+.top-in{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;min-height:62px;padding-top:9px;padding-bottom:9px}
+.brand{display:flex;align-items:center;gap:11px;margin-right:auto;min-width:0}
+.mark{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:#0d1117;color:#5eead4;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);flex:none}
+.mark svg{width:24px;height:24px}
+.name{font-weight:700;font-size:16px;letter-spacing:-.015em;line-height:1.25}
+.name span{color:var(--muted);font-weight:500}
+.sub{font-size:12.5px;color:var(--muted);line-height:1.3}
 .links{display:flex;flex-wrap:wrap;gap:2px}
-.links a{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;border-radius:9px;color:var(--fg);font-size:13.5px;font-weight:500}
-.links a:hover{background:var(--surface-2);text-decoration:none}.links .ic{width:16px;height:16px;color:var(--muted)}
+.links a{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;color:var(--muted);font-size:13.5px;font-weight:500;white-space:nowrap}
+.links a:hover{background:var(--surface);color:var(--fg);text-decoration:none}
+.links .ic{width:16px;height:16px}
 .who{display:flex;align-items:center;gap:8px}
-.pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;padding:5px 11px;border-radius:99px;border:1px solid var(--line);background:var(--surface)}
-.pill .ic{width:14px;height:14px}
-.icon-btn{border:1px solid var(--line);background:var(--surface);color:var(--fg);width:36px;height:36px;border-radius:10px;display:grid;place-items:center;cursor:pointer}
-.icon-btn:hover{background:var(--surface-2)}
-main{padding-top:24px;padding-bottom:48px}
-section{margin-top:32px}
-.sec-head{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap;margin-bottom:14px}
-h2{font-size:19px;margin:0;letter-spacing:-.015em}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;padding:4px 10px;border-radius:99px;border:1px solid var(--line);background:var(--surface);color:var(--fg);white-space:nowrap}
+.pill .ic{width:14px;height:14px;color:var(--muted)}
+.icon-btn{border:1px solid var(--line);background:var(--surface);color:var(--fg);width:34px;height:34px;border-radius:9px;display:grid;place-items:center;cursor:pointer;padding:0}
+.icon-btn:hover{background:var(--surface-2)}.icon-btn .ic{width:17px;height:17px}
+.i-moon{display:var(--moon)}.i-sun{display:var(--sun)}
+
+main{padding-top:28px;padding-bottom:56px}
+section{margin-top:40px}
+.sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:4px 16px;flex-wrap:wrap;margin-bottom:14px}
+h2{font-size:18px;font-weight:700;margin:0;letter-spacing:-.015em}
 .sec-head p{margin:0;color:var(--muted);font-size:13.5px}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:20px 22px;box-shadow:var(--shadow);min-width:0}
-.card.flush{padding:4px 22px}
-.card-k{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.sec-head p b{color:var(--fg)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px 22px;box-shadow:var(--shadow);min-width:0}
+.card.flush{padding:2px 22px}
+.card-k{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .card-k .ic{width:16px;height:16px}
-.hero{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:18px;margin-top:0}
-.serve.on{background:linear-gradient(160deg,color-mix(in srgb,var(--ok) 9%,var(--surface)),var(--surface) 60%)}
-.serve.starting{background:linear-gradient(160deg,color-mix(in srgb,var(--warn) 9%,var(--surface)),var(--surface) 60%)}
-.serve-state{display:flex;align-items:center;gap:10px;margin-top:16px;font-weight:700;font-size:15px}
-.serve.on .serve-state{color:var(--ok)}.serve.starting .serve-state{color:var(--warn)}.serve.off .serve-state{color:var(--muted)}
-.serve-id{font:700 26px/1.25 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:-.02em;margin:6px 0 10px;word-break:break-all}
-.serve-note{color:var(--muted);font-size:13.5px;margin-top:10px}
-.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
-.stat,.tile{background:var(--surface-2);border:1px solid var(--line);border-radius:13px;padding:10px 12px;min-width:0}
-.stat .k,.tile .k{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.stat .v,.tile .v{font-size:21px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
-.stat .v small,.tile .v small{font-size:12px;font-weight:500;color:var(--muted);margin-left:3px}
-.dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:var(--muted);flex:none}
+
+.hero{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;margin-top:0}
+.serve{position:relative;overflow:hidden;--state:var(--faint)}
+.serve::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--state)}
+.serve.on{--state:var(--ok);background:linear-gradient(180deg,color-mix(in srgb,var(--ok) 6%,var(--surface)),var(--surface) 45%)}
+.serve.starting{--state:var(--warn);background:linear-gradient(180deg,color-mix(in srgb,var(--warn) 6%,var(--surface)),var(--surface) 45%)}
+.serve-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.serve-state{display:flex;align-items:center;gap:9px;margin-top:18px;font-weight:650;font-size:14.5px;color:var(--state)}
+.serve.off .serve-state{color:var(--muted)}
+.serve-id{font:600 28px/1.2 MONO;letter-spacing:-.035em;margin:6px 0 12px;word-break:break-all}
+.serve-note{color:var(--muted);font-size:13.5px;margin:12px 0 0;max-width:62ch}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;margin-top:20px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.stat{background:var(--surface-2);padding:12px 14px;min-width:0}
+.stat .k,.tile .k{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat .v,.tile .v{font-size:22px;font-weight:700;letter-spacing:-.025em;font-variant-numeric:tabular-nums;white-space:nowrap;line-height:1.3}
+.stat .v small,.tile .v small{font-size:12px;font-weight:500;color:var(--muted);margin-left:4px;letter-spacing:0}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;background:var(--faint);flex:none}
 .dot.on{background:var(--ok);animation:pulse 2s infinite}
 .dot.starting{background:var(--warn);animation:pulse-warn 1.4s infinite}
-@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 60%,transparent)}70%,100%{box-shadow:0 0 0 9px transparent}}
-@keyframes pulse-warn{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--warn) 60%,transparent)}70%,100%{box-shadow:0 0 0 9px transparent}}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 55%,transparent)}70%,100%{box-shadow:0 0 0 8px transparent}}
+@keyframes pulse-warn{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--warn) 55%,transparent)}70%,100%{box-shadow:0 0 0 8px transparent}}
 .spin{width:16px;height:16px;border-radius:50%;border:2.5px solid color-mix(in srgb,var(--accent) 22%,transparent);border-top-color:var(--accent);display:inline-block;animation:spin .8s linear infinite;flex:none}
 .spin.sm{width:12px;height:12px;border-width:2px}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+.act{display:flex;flex-direction:column}
 .countdown{margin-left:auto;font-weight:500;letter-spacing:0;text-transform:none;font-size:12px}
-.idle{display:flex;align-items:center;gap:10px;margin-top:16px;font-weight:700;font-size:16px}
-.idle .ic{color:var(--ok);width:22px;height:22px}
-.hint{color:var(--muted);font-size:13.5px;margin:8px 0 0}
-.last{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
-.job{border:1px solid var(--line);background:var(--surface-2);border-radius:14px;padding:14px 16px;margin-top:14px}
-.job-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.job-top b{font-size:16px}
-.job-sub{font-size:12.5px;color:var(--muted);margin:4px 0 10px}
+.idle{display:flex;align-items:center;gap:10px;margin-top:18px;font-weight:650;font-size:16px}
+.idle-ic{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--ok-soft);color:var(--ok)}
+.idle-ic .ic{width:16px;height:16px;stroke-width:2.6}
+.hint{color:var(--muted);font-size:13.5px;margin:10px 0 0}
+.last{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline;margin-top:auto;padding-top:14px;border-top:1px solid var(--line);font-size:13px}
+.act .last{margin-top:18px}
+.last a{font-weight:600}
+.job{border:1px solid var(--line);background:var(--surface-2);border-radius:12px;padding:14px 16px;margin-top:14px}
+.job-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.job-top b{font-size:15.5px}
+.job-sub{font-size:12.5px;color:var(--muted);margin:4px 0 12px}
 .job-sub .ic,.tl-sub .ic{width:13px;height:13px;vertical-align:-2px;margin-right:3px}
-.bar{height:8px;border-radius:99px;background:color-mix(in srgb,var(--accent) 13%,transparent);overflow:hidden}
-.bar>span{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#6366f1,#06b6d4)}
-.checklist{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:7px}
+.bar{height:6px;border-radius:99px;background:var(--line-2);overflow:hidden}
+.bar>span{display:block;height:100%;border-radius:99px;background:var(--accent)}
+.checklist{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
 .checklist li{display:flex;align-items:center;gap:9px;font-size:13.5px;color:var(--muted)}
 .checklist li.done{color:var(--fg)}.checklist li.now{color:var(--fg);font-weight:600}
 .ck{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;border:1.5px solid var(--line);flex:none;background:var(--surface)}
 li.done .ck{background:var(--ok);border-color:var(--ok);color:#fff}li.done .ck .ic{width:12px;height:12px;stroke-width:3.2}
-li.now .ck{border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+li.now .ck{border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
 .queued{display:flex;gap:8px;align-items:center;font-size:13.5px;color:var(--muted)}
 .job-link{display:inline-flex;align-items:center;gap:5px;margin-top:12px;font-size:13px;font-weight:600}.job-link .ic{width:14px;height:14px}
-.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
-.steps li{display:flex;gap:12px;align-items:flex-start;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:var(--shadow);min-width:0}
-.st-ic{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);flex:none}
-.st-n{font-weight:700;font-size:14px}.st-d{font-size:12.5px;color:var(--muted);line-height:1.45;margin-top:2px}
-.steps li.done .st-ic{background:var(--ok-soft);color:var(--ok)}
-.steps li.now{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent),var(--shadow)}
-.steps li.now .st-ic{background:var(--accent);color:#fff;animation:glow 1.6s ease-in-out infinite}
-@keyframes glow{50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--accent) 18%,transparent)}}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:18px}
-.mv{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px 20px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:14px;min-width:0}
-.mv.serving{border-color:color-mix(in srgb,var(--ok) 50%,var(--line));box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 14%,transparent),var(--shadow)}
-.mv-top{display:flex;align-items:center;gap:12px;min-width:0}
-.mv-v{font-weight:800;font-size:20px;color:var(--accent);background:var(--accent-soft);border-radius:12px;padding:5px 12px;flex:none}
-.mv-id{font:600 14px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all}
+
+.steps-card{padding:22px 22px 18px}
+.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+.steps li{position:relative;padding-right:16px;min-width:0}
+.steps li::after{content:"";position:absolute;top:17px;left:46px;right:10px;height:2px;border-radius:2px;background:var(--line)}
+.steps li:last-child::after{display:none}
+.steps li.done::after{background:var(--ok)}
+.st-dot{position:relative;z-index:1;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--surface);border:1.5px solid var(--line);color:var(--muted)}
+.st-dot .ic{width:17px;height:17px}
+.steps li.done .st-dot{background:var(--ok);border-color:var(--ok);color:#fff}
+.steps li.done .st-dot .ic{stroke-width:3}
+.steps li.now .st-dot{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);animation:glow 1.6s ease-in-out infinite}
+@keyframes glow{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 30%,transparent)}50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--accent) 12%,transparent)}}
+.st-n{font-weight:650;font-size:14px;margin-top:10px;display:flex;align-items:baseline;gap:6px}
+.st-i{font:600 11.5px MONO;color:var(--faint)}
+.st-d{font-size:12.5px;color:var(--muted);line-height:1.45;margin-top:2px}
+
+.meter{display:flex;height:8px;border-radius:99px;background:var(--line-2);overflow:hidden;margin:0 0 14px}
+.meter span{display:block;height:100%}.meter .ok{background:var(--ok)}.meter .reg{background:var(--warn)}
+.plans{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.plan{display:flex;flex-direction:column;gap:2px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:var(--shadow);min-width:0}
+.plan.todo{background:transparent;border-style:dashed;box-shadow:none}
+.plan-ic{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--surface-2);color:var(--faint);border:1px solid var(--line);margin-bottom:10px}
+.plan-ic .ic{width:17px;height:17px}
+.plan.ok .plan-ic{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.plan.reg .plan-ic{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+.plan-n{font-weight:650;font-size:14px;line-height:1.35}
+.plan.todo .plan-n{color:var(--muted)}
+.plan-d{font-size:12.5px;color:var(--muted);line-height:1.45}
+.plan-s{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:12px;font-size:12.5px}
+.plan-s a{font:600 12.5px MONO}
+.badge{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:6px;background:var(--surface-2);color:var(--muted);border:1px solid var(--line)}
+.badge.ok{background:var(--ok-soft);color:var(--ok);border-color:transparent}.badge.reg{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px}
+.mv{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:14px;min-width:0;scroll-margin-top:84px}
+.mv.serving{border-color:color-mix(in srgb,var(--ok) 55%,var(--line));box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 12%,transparent),var(--shadow)}
+.mv[data-kind=placeholder]{background:var(--surface-2);box-shadow:none}
+.mv:target{outline:2px solid var(--accent);outline-offset:2px}
+.mv-head{display:flex;gap:12px;align-items:flex-start;min-width:0}
+.mv-v{font:700 15px/1 MONO;color:var(--accent-ink);background:var(--accent-soft);border-radius:9px;padding:10px;flex:none}
+.mv[data-kind=placeholder] .mv-v{color:var(--muted);background:var(--line-2)}
+.mv-title{min-width:0;flex:1}
+.mv-id{font:600 14px/1.35 MONO;word-break:break-all;margin:1px 0 7px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
-.chip{--c:var(--muted);display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;color:var(--c);background:color-mix(in srgb,var(--c) 11%,transparent);border:1px solid color-mix(in srgb,var(--c) 26%,transparent)}
-.p-fp32{--c:#64748b}.p-fp16{--c:#3b82f6}.p-int8{--c:#d97706}.p-other{--c:#8b5cf6}
-.chip.live{--c:var(--ok)}.chip.busy{--c:var(--accent)}
-.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-.nobench{grid-column:1/-1;font-size:13px;color:var(--muted);border:1.5px dashed var(--line);border-radius:13px;padding:10px 12px}
+.chip{--c:var(--muted);display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;color:var(--c);background:color-mix(in srgb,var(--c) 10%,transparent);border:1px solid color-mix(in srgb,var(--c) 22%,transparent);white-space:nowrap}
+a.chip:hover{text-decoration:none;border-color:var(--c)}
+.p-fp32{--c:#64748b}.p-fp16{--c:#2563eb}.p-int8{--c:#c2410c}.p-other{--c:#7c3aed}
+:root[data-theme=dark] .p-fp32{--c:#94a3b8}:root[data-theme=dark] .p-fp16{--c:#60a5fa}:root[data-theme=dark] .p-int8{--c:#fb923c}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .p-fp32{--c:#94a3b8}:root:not([data-theme=light]) .p-fp16{--c:#60a5fa}:root:not([data-theme=light]) .p-int8{--c:#fb923c}}
+.chip.live{--c:var(--ok)}.chip.busy{--c:var(--accent)}.chip.ph{border-style:dashed}
+.ph-note{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--muted);border:1px dashed var(--line);border-radius:10px;padding:8px 10px;background:var(--surface)}
+.ph-note .ic{width:15px;height:15px;margin-top:2px}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.tile{background:var(--surface);padding:10px 12px;min-width:0}
+.mv[data-kind=placeholder] .tile{background:var(--surface-2)}
+.mv[data-kind=placeholder] .tile .v{color:var(--muted)}
+.nobench{grid-column:1/-1;background:var(--surface);font-size:13px;color:var(--muted);padding:10px 12px}
 .mv-meta{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--muted)}
 .mv-meta .ic{width:13px;height:13px;vertical-align:-2px}
-.ok{color:var(--ok)}.bad{color:var(--bad)}.muted{color:var(--muted)}
 .mv-act{display:flex;flex-direction:column;gap:10px;margin-top:auto;padding-top:14px;border-top:1px solid var(--line)}
 .btns{display:flex;gap:10px}.btns form{flex:1;min-width:0}.btns .btn{width:100%;justify-content:center}
 form{margin:0}
-.btn{font:inherit;font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:7px;padding:9px 16px;border-radius:11px;border:1px solid var(--line);background:var(--surface);color:var(--fg);cursor:pointer;transition:transform .08s,box-shadow .15s}
-.btn .ic{width:16px;height:16px}
-.btn:hover:not(:disabled){transform:translateY(-1px);box-shadow:var(--shadow)}
-.btn.primary{background:linear-gradient(135deg,#6366f1,#4f46e5);border-color:transparent;color:#fff;box-shadow:0 4px 14px rgba(79,70,229,.3)}
+.btn{font:inherit;font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:7px;padding:9px 16px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);cursor:pointer;transition:background .15s,border-color .15s,transform .08s}
+.btn .ic{width:15px;height:15px}
+.btn:hover:not(:disabled){border-color:var(--faint)}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.btn.primary:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 88%,#000);border-color:transparent}
 .btn:disabled{opacity:.45;cursor:not-allowed}.btn.sending{opacity:.7;pointer-events:none}
+.btn:focus-visible,.icon-btn:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .keep{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none}
 .keep input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
 .empty{color:var(--muted);padding:18px 0}
-.cmp-row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(0,1.3fr) minmax(0,1.6fr) 90px 90px;gap:18px;align-items:center;padding:13px 0;border-bottom:1px solid var(--line)}
+
+.cmp-row{display:grid;grid-template-columns:minmax(170px,1.15fr) minmax(0,1.3fr) 100px minmax(0,1.45fr) 104px 88px 92px;gap:16px;align-items:center;padding:13px 0;border-bottom:1px solid var(--line)}
 .cmp-row:last-child{border-bottom:0}
-.cmp-row.head{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:12px 0 10px}
-.cmp-l{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cmp-b{display:flex;align-items:center;gap:10px;min-width:0}.cmp-b .bar{flex:1;height:10px}
-.bar.acc>span{background:linear-gradient(90deg,#10b981,#34d399)}
-.cmp-v{min-width:96px;text-align:right;font-weight:700;font-size:13.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.cmp-n{text-align:right;font-size:13.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.speed{margin-left:6px;font-size:11.5px;color:var(--ok)}
-.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.cmp-row.head{font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);padding:13px 0 10px}
+.cmp-row.ph{color:var(--muted)}.cmp-row.ph .bar>span{background:var(--faint)}
+.cmp-row .r{text-align:right}
+.cmp-l{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.cmp-l b{font:700 14px MONO;margin-right:2px}
+.cmp-b{display:flex;align-items:center;gap:10px;min-width:0}.cmp-b .bar{flex:1;height:8px}
+.bar.acc>span{background:var(--ok)}
+.cmp-v{min-width:70px;text-align:right;font-weight:650;font-size:13.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.num{font-size:13.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ref{font-size:11.5px;font-weight:600;color:var(--accent-ink);background:var(--accent-soft);padding:2px 8px;border-radius:6px;white-space:nowrap}
+.delta,.speed{font-weight:650;font-size:13.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.delta.up,.speed{color:var(--ok)}.delta.flat{color:var(--muted)}.delta.down{color:var(--bad)}
+
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.charts .wide{grid-column:1/-1}
 .chart{margin:0}
-.chart figcaption{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap;margin-bottom:8px}.chart figcaption b{font-size:15px}.chart figcaption span{color:var(--muted);font-size:12.5px}
+.chart figcaption{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap;margin-bottom:10px}.chart figcaption b{font-size:15px}.chart figcaption span{color:var(--muted);font-size:12.5px}
 .chart svg{display:block;width:100%;height:auto;overflow:visible}
-.chart .gl{stroke:var(--line);stroke-width:1}
-.chart .yl,.chart .xl,.chart .al{fill:var(--muted);font-size:11px}
+.chart .gl{stroke:var(--line-2);stroke-width:1}.chart .gl.base{stroke:var(--line)}
+.chart .yl,.chart .xl,.chart .al,.chart .pl{fill:var(--muted);font-size:11.5px;font-family:inherit}
 .chart .yl{text-anchor:end}.chart .xl,.chart .al{text-anchor:middle}
+.chart .area{opacity:.07}
 .chart .ln{fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
-.chart .pt{stroke:var(--surface);stroke-width:2;cursor:default}
-.chart .pt:hover{r:7}
-.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted);margin-top:8px}
-.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.chart .ln.dash{stroke-dasharray:6 5;stroke-width:2}
+.chart .pt{stroke:var(--surface);stroke-width:2}
+.chart .pt:hover{r:6.5}
+.chart .dot-pt{fill:var(--c);stroke:var(--surface);stroke-width:3}
+.chart .dot-pt.ph{fill:var(--surface);stroke:var(--c);stroke-width:2.5;stroke-dasharray:4 3}
+.chart .pl{fill:var(--fg);font-size:13px;font-weight:600}.chart .pl.ph{fill:var(--muted);font-weight:500}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted);margin-top:10px}
+.legend i{display:inline-block;width:14px;height:0;border-top:3px solid var(--c);border-radius:2px;margin-right:7px;vertical-align:3px}
+.legend i.dash{border-top-style:dashed}
+.chart svg.only-narrow{display:none}
+
 .timeline{list-style:none;margin:0;padding:0}
 .timeline li{display:flex;align-items:center;gap:14px;padding:13px 0;border-bottom:1px solid var(--line)}
 .timeline li:last-child{border-bottom:0}
-.tl-ic{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--surface-2);color:var(--muted)}
-.tl-ic .ic{width:16px;height:16px;stroke-width:2.6}
+.tl-ic{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--surface-2);color:var(--muted)}
+.tl-ic .ic{width:15px;height:15px;stroke-width:2.6}
 li.ok .tl-ic{background:var(--ok-soft);color:var(--ok)}li.bad .tl-ic{background:var(--bad-soft);color:var(--bad)}li.run .tl-ic{background:var(--accent-soft)}
 .tl-main{flex:1;min-width:0}.tl-main a{font-weight:600;color:var(--fg)}
 .tl-sub{font-size:12.5px;color:var(--muted)}
-.wf{--c:#6366f1;font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border-radius:6px;margin-left:8px;color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);vertical-align:1px}
-.wf.benchmark{--c:#a855f7}
-.tl-st{font-size:12.5px;font-weight:700;white-space:nowrap}
-.tl-st.ok{color:var(--ok)}.tl-st.bad{color:var(--bad)}.tl-st.run{color:var(--accent)}.tl-st.muted{color:var(--muted)}
-.flash{display:flex;gap:12px;align-items:flex-start;padding:14px 18px;border-radius:14px;border:1px solid var(--line);background:var(--surface);margin-bottom:16px;box-shadow:var(--shadow)}
-.flash .ic{width:20px;height:20px;margin-top:1px}
-.flash.ok{background:var(--ok-soft);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}.flash.ok .ic{color:var(--ok)}
-.flash.bad{background:var(--bad-soft);border-color:color-mix(in srgb,var(--bad) 35%,transparent)}.flash.bad .ic{color:var(--bad)}
-.flash.info{background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}.flash.info .ic{color:var(--warn)}
-footer{margin-top:44px;text-align:center;font-size:12.5px;color:var(--muted)}
-@media (max-width:1000px){.hero,.charts{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:760px){.cmp-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}.cmp-row.head{display:none}.cmp-l{grid-column:1/-1}.cmp-n{text-align:left}}
-@media (max-width:600px){.wrap{padding-left:16px;padding-right:16px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.steps{grid-template-columns:minmax(0,1fr)}.serve-id{font-size:20px}.links{order:3;width:100%}
-.chart .yl,.chart .xl,.chart .al{font-size:19px}.chart .ln{stroke-width:4}}
-"""
+.wf{--c:#0f766e;font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border-radius:6px;margin-left:8px;color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);vertical-align:1px}
+.wf.benchmark{--c:#7c3aed}
+:root[data-theme=dark] .wf{--c:#5eead4}:root[data-theme=dark] .wf.benchmark{--c:#c4b5fd}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .wf{--c:#5eead4}:root:not([data-theme=light]) .wf.benchmark{--c:#c4b5fd}}
+.tl-st{font-size:12.5px;font-weight:650;white-space:nowrap}
+.tl-st.ok{color:var(--ok)}.tl-st.bad{color:var(--bad)}.tl-st.run{color:var(--accent-ink)}.tl-st.muted{color:var(--muted)}
+.flash{display:flex;gap:12px;align-items:flex-start;padding:13px 16px;border-radius:12px;border:1px solid var(--line);background:var(--surface);margin-bottom:16px;font-size:14px}
+.flash .ic{width:19px;height:19px;margin-top:1px}
+.flash.ok{background:var(--ok-soft);border-color:color-mix(in srgb,var(--ok) 30%,transparent)}.flash.ok .ic{color:var(--ok)}
+.flash.bad{background:var(--bad-soft);border-color:color-mix(in srgb,var(--bad) 30%,transparent)}.flash.bad .ic{color:var(--bad)}
+.flash.info{background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}.flash.info .ic{color:var(--warn)}
+footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--line);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted)}
+
+@media (max-width:1080px){.plans{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:960px){.hero,.charts{grid-template-columns:minmax(0,1fr)}
+.steps{grid-template-columns:minmax(0,1fr)}
+.steps li{display:grid;grid-template-columns:36px minmax(0,1fr);column-gap:14px;padding:0 0 16px}
+.steps li:last-child{padding-bottom:0}
+.steps li::after{top:42px;bottom:4px;left:17px;right:auto;width:2px;height:auto}
+.st-dot{grid-row:1/span 2}.st-n{margin-top:7px}}
+@media (max-width:820px){.cmp-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px}.cmp-row.head{display:none}.cmp-l{grid-column:1/-1}
+.cmp-row .r{text-align:left}.cmp-row [data-l]{display:flex;flex-direction:column;align-items:stretch;gap:3px}
+.cmp-row [data-l]::before{content:attr(data-l);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.cmp-b{flex-direction:row}.cmp-row .cmp-b[data-l]{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px}.cmp-row .cmp-b[data-l]::before{grid-column:1/-1}}
+@media (max-width:640px){.wrap{padding-left:16px;padding-right:16px}.plans{grid-template-columns:repeat(2,minmax(0,1fr))}
+.top{position:static}.sub,.pill.env{display:none}
+.links{order:3;width:100%;flex-wrap:nowrap;justify-content:space-between;overflow-x:auto;margin:0 -8px;scrollbar-width:none}.links::-webkit-scrollbar{display:none}
+.links a{padding:6px 8px;font-size:13px}
+.chart svg.only-wide{display:none}.chart svg.only-narrow{display:block}
+.stats{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.stats .stat:last-child{grid-column:1/-1}
+.serve-id{font-size:21px}.card{padding:18px}.card.flush{padding:2px 18px}
+.chart .yl,.chart .xl,.chart .al{font-size:18px}.chart .pl{font-size:22px}.chart .ln{stroke-width:4}.timeline li{align-items:flex-start}}
+@media (max-width:360px){.plans{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+""".replace("MONO", MONO)
 )
 
 THEME_JS = 'try{var t=localStorage.getItem("portal-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}'
@@ -845,10 +1107,9 @@ if(every>0){
 }
 })();"""
 FAVICON = "data:image/svg+xml," + quote(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
-    '<stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#06b6d4"/></linearGradient></defs>'
-    '<rect width="32" height="32" rx="9" fill="url(#g)"/><text x="16" y="22.5" font-family="Arial,sans-serif" '
-    'font-size="18" font-weight="700" text-anchor="middle" fill="#fff">A</text></svg>')
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0d1117"/>'
+    '<circle cx="16" cy="16" r="5.5" fill="#5eead4"/><ellipse cx="16" cy="16" rx="12" ry="5" fill="none" stroke="#5eead4" '
+    'stroke-width="2" transform="rotate(-25 16 16)" opacity=".6"/></svg>')
 
 
 def render(user: str, versions: list[dict], serving: dict, runs: list[dict], metrics: dict[int, dict[str, float]],
@@ -869,27 +1130,31 @@ def render(user: str, versions: list[dict], serving: dict, runs: list[dict], met
     if not can_trigger:
         flash += (f'<div class="flash info">{icon("info")}<div><b>Chế độ chỉ xem</b><div>Portal chưa có GitHub token '
                   '(Secret portal/portal-github) nên chưa bấm được Release / Benchmark.</div></div></div>')
-    cards = "".join(version_card(mv, serving, busy.get(mv["version"]), can_trigger, bool(active)) for mv in versions)
+    ordered = [mv for mv in versions if not is_placeholder(mv)] + [mv for mv in versions if is_placeholder(mv)]
+    cards = "".join(version_card(mv, serving, busy.get(mv["version"]), can_trigger, bool(active)) for mv in ordered)
     if not cards:
         cards = '<div class="empty">Chưa có Model version nào. Đăng ký bằng <code>scripts/register_model_version.py</code>.</div>'
+    n_ph = sum(1 for mv in versions if is_placeholder(mv))
+    count = f"{len(versions)} version trong registry <code>{esc(REGISTERED_MODEL)}</code>" + (f" · {n_ph} placeholder xếp cuối" if n_ph else "")
     refresh_attr = f' data-refresh="{refresh}"' if refresh else ""
     return f"""<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Apollo Model Portal</title><link rel="icon" href="{FAVICON}">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap">
 <script>{THEME_JS}</script><style>{CSS}</style></head><body{refresh_attr}>
 <header class="top"><div class="wrap top-in">
-<div class="brand"><div class="logo">A</div><div><div class="name">Apollo <span>Model Portal</span></div><div class="sub">ResNet-18 · CIFAR-10 · NVIDIA Triton trên AWS EKS</div></div></div>
-<nav class="links"><a href="{esc(MLFLOW_PUBLIC_URL)}">{icon("box")}MLflow</a><a href="{esc(GRAFANA_URL)}">{icon("pulse")}Grafana</a><a href="{esc(ARGOCD_URL)}">{icon("layers")}Argo CD</a><a href="https://github.com/{esc(GITHUB_REPO)}/actions">{icon("github")}GitHub Actions</a></nav>
-<div class="who"><span class="pill"><span class="dot on"></span>dev · Seoul</span><span class="pill">{icon("user")}{esc(user)}</span><button id="theme" class="icon-btn" type="button" title="Đổi giao diện sáng / tối" aria-label="Đổi giao diện sáng / tối">{icon("moon")}</button></div>
+<div class="brand"><div class="mark">{MARK}</div><div><div class="name">Apollo <span>Model Portal</span></div><div class="sub">ResNet-18 · CIFAR-10 · Triton trên GPU L4 (AWS EKS)</div></div></div>
+<nav class="links"><a href="{esc(MLFLOW_PUBLIC_URL)}">{icon("box")}MLflow</a><a href="{esc(GRAFANA_URL)}">{icon("pulse")}Grafana</a><a href="{esc(ARGOCD_URL)}">{icon("layers")}Argo CD</a><a href="https://github.com/{esc(GITHUB_REPO)}/actions">{icon("github")}Actions</a></nav>
+<div class="who"><span class="pill env"><span class="dot on"></span>dev · Seoul</span><span class="pill">{icon("user")}{esc(user)}</span><button id="theme" class="icon-btn" type="button" title="Đổi giao diện sáng / tối" aria-label="Đổi giao diện sáng / tối">{icon("moon")}{icon("sun")}</button></div>
 </div></header>
 <main class="wrap">{flash}
 <section class="hero">{serving_card(serving, versions)}{activity_card(active, runs, bool(msg), refresh)}</section>
-<section><div class="sec-head"><h2>Luồng triển khai</h2><p>Từ model đã train đến Triton trên GPU: mỗi bước chạy tự động bằng GitHub Actions</p></div><ol class="steps">{pipeline(current_stage(active))}</ol></section>
-<section id="versions"><div class="sec-head"><h2>Model versions</h2><p>{len(versions)} version trong registry <code>{esc(REGISTERED_MODEL)}</code> · mới nhất trước</p></div><div class="grid">{cards}</div></section>
+{plan_progress(versions)}
+<section><div class="sec-head"><h2>Luồng triển khai</h2><p>Từ model đã train đến Triton trên GPU, mỗi bước chạy tự động bằng GitHub Actions</p></div><div class="card steps-card"><ol class="steps">{pipeline(current_stage(active))}</ol></div></section>
+<section id="versions"><div class="sec-head"><h2>Model versions</h2><p>{count}</p></div><div class="grid">{cards}</div></section>
 {compare(versions)}{charts(versions, metrics)}
 <section><div class="sec-head"><h2>Lịch sử chạy</h2><p>Release và Benchmark gần đây · giờ Việt Nam (UTC+7)</p></div><div class="card flush"><ul class="timeline">{timeline(runs)}</ul></div></section>
-<footer>Apollo · AIO MLOps 2026 · dữ liệu lấy trực tiếp từ MLflow Registry, GitHub Actions và Kubernetes</footer>
+<footer><span>Apollo · AIO MLOps 2026</span><span>Dữ liệu lấy trực tiếp từ MLflow Registry, GitHub Actions và Kubernetes</span></footer>
 </main><script>{PAGE_JS}</script></body></html>"""
 
 

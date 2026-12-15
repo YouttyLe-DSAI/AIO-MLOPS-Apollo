@@ -192,22 +192,25 @@ Số đo của placeholder **chỉ để chứng minh pipeline, không đưa và
 **Đã làm**
 
 - Trang web đăng nhập bằng tài khoản MLflow. Trang hiển thị:
-  - danh sách Model version và version đang serve;
+  - version đang serve và tiến độ 5 nhóm variant so với Charter §3;
+  - danh sách Model version (placeholder đánh dấu riêng, xếp cuối);
   - nút **Release** và **Benchmark**, mỗi nút gọi workflow trên GitHub Actions;
   - tiến độ run trực tiếp, tự refresh mỗi 10 giây;
-  - so sánh và biểu đồ throughput / p95 lấy từ MLflow.
+  - bảng so sánh với baseline FP32 (Δ Top-1, ×throughput) và biểu đồ lấy từ MLflow.
 - `portal.yml` tự build image và rollout qua GitOps khi có thay đổi trong `portal/`.
 
 **Kiểm tra**
 
 1. Mở Portal và đăng nhập.
-2. Xem thẻ v1.
+2. Xem mục **Tiến độ theo kế hoạch** và thẻ v2 (baseline).
 3. Nếu muốn, bấm **Benchmark** để xem checklist tiến độ. Mỗi lần chạy giữ GPU khoảng 25 phút (khoảng 0,5 USD), nên báo nhóm trước khi bấm. Các run chạy lần lượt, không song song.
 
 **Đúng khi**
 
-- Thẻ v1 hiện Top-1 38,53 %, smoke test khớp offline, tối đa 31.753 ảnh/s.
-- Biểu đồ throughput và latency theo concurrency có dữ liệu.
+- Ô **Baseline FP32** ở trạng thái "Đã benchmark", trỏ tới v2.
+- Thẻ v2 hiện Top-1 94,85 %, Triton khớp offline, tối đa 7.908 ảnh/s.
+- Trong **So sánh các version**, v2 là "mốc so sánh"; placeholder v1 không có Δ hay ×.
+- Biểu đồ độ chính xác so với tốc độ, throughput và latency theo concurrency có dữ liệu.
 
 ### 2.7 Monitoring
 
