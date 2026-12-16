@@ -115,7 +115,7 @@ Tài khoản và quyền của từng người: [`docs/handoff-checklist.md` m�
 | Dịch vụ | Link | Ghi chú |
 | --- | --- | --- |
 | MLflow | https://mlflow.3-39-32-158.sslip.io | Mỗi người một tài khoản. Artifact lưu S3, upload qua MLflow |
-| Model Portal | https://portal.3-39-32-158.sslip.io | Đăng nhập bằng tài khoản MLflow |
+| Model Portal | https://portal.3-39-32-158.sslip.io | Đăng nhập bằng tài khoản MLflow. Có CLI: `portal/apollo.py` |
 | Grafana | https://grafana.3-39-32-158.sslip.io | Mỗi người một tài khoản (Editor): dashboard Apollo, metric GPU, log |
 | Argo CD | https://argocd.3-39-32-158.sslip.io | Trạng thái deploy. Chỉ có tài khoản admin (Tuấn) |
 | GitOps repo | https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo-gitops | Private. Cấu hình deploy cho Argo CD, GitHub Actions tự ghi |

@@ -1,6 +1,6 @@
 # Đối chiếu kế hoạch và hướng dẫn kiểm tra
 
-Viết ngày 22/11/2026, cập nhật 15/12/2026 (baseline v2 đã đăng ký và benchmark). Người viết: Tuấn (PM, Integration & Release).
+Viết ngày 22/11/2026, cập nhật 16/12/2026 (Portal có hoá đơn AWS, log, bật/tắt Triton và CLI). Người viết: Tuấn (PM, Integration & Release).
 
 Tài liệu này dành cho cả nhóm, nhằm trả lời ba câu hỏi trước khi bàn giao:
 
@@ -45,12 +45,12 @@ Ngày 23/11 vòng này đã chạy với **baseline thật**: Hoàng đăng ký 
 
 | Mục tiêu trong Charter §3 | Trạng thái | Bằng chứng / còn thiếu | Owner |
 | --- | --- | --- | --- |
-| 1. Baseline với split, preprocessing, evaluation thống nhất | 🟡 | ResNet-18 CIFAR-10, test top-1 94,85 %, split 45k/5k/10k, seed 42, calib 1.000 ảnh **train**. Đã lên MLflow registry (v2, kèm sha256 checkpoint/ONNX, manifest dataset) và benchmark xong. **Thiếu:** code train chưa có trên Git | Hoàng |
+| 1. Baseline với split, preprocessing, evaluation thống nhất | 🟡 | ResNet-18 CIFAR-10, test top-1 94,85 %, split 45k/5k/10k, seed 42, calib 1.000 ảnh **train**. Đã lên MLflow registry (v2, kèm sha256 checkpoint/ONNX, manifest dataset) và benchmark xong. **Thiếu:** code train đã đẩy lên nhánh `feat/baseline-handoff-20261123` (29/11) nhưng chưa mở PR | Hoàng |
 | 2. TensorRT FP32, FP16, INT8 | 🟡 | Pipeline build Engine (trtexec 26.09 trên L4) đã chạy với FP32 placeholder và baseline FP32. Chưa có Model version FP16/INT8 để build | Mạnh (variant), Tuấn (pipeline) |
 | 3. Student model bằng knowledge distillation | ❌ | Chưa có model hay run nào | Mạnh |
 | 4. Structured pruning, có bằng chứng kiến trúc nhỏ hơn | ❌ | Chưa có model hay run nào | Mạnh |
 | 5. Serve qua Triton, benchmark công bằng | 🟡 | Pipeline xong, chạy đủ ma trận với placeholder và baseline v2. Đang chờ các variant | Nam, Tuấn |
-| 6. Tài liệu, code, artifact để người khác chạy lại | 🟡 | Tài liệu nền tảng đã có. README tổng nằm ở PR #2 (đã cập nhật 15/12, chờ merge). Còn thiếu biên bản chạy lại, tag `v1.0` | Tuấn và cả nhóm |
+| 6. Tài liệu, code, artifact để người khác chạy lại | 🟡 | Tài liệu nền tảng đã có. README tổng đã merge (PR #2). Còn thiếu bảng phiên bản, biên bản chạy lại, tag `v1.0` | Tuấn và cả nhóm |
 
 ## 2. Phần Integration & Release đã làm, và cách kiểm tra
 
@@ -207,13 +207,16 @@ Lượt này chạy từ Portal, nhưng log GitHub Actions của nó (run `45157
   - tiến độ run trực tiếp, tự refresh mỗi 10 giây (có nút tạm dừng);
   - phần cứng: GPU L4 trực tiếp từ DCGM (GPU %, Tensor core %, VRAM, công suất, nhiệt độ, xung) hoặc đỉnh 30 ngày khi GPU tắt, và số node của từng node group;
   - Δ Top-1 và ×throughput so với baseline FP32 ngay trong bảng Model versions, cùng biểu đồ lấy từ MLflow (gồm GPU util theo concurrency);
+  - **Điều kiện nghiệm thu**: 8 tiêu chí Charter §9, chấm từ dữ liệu trên registry;
+  - trang riêng cho mỗi lần chạy (các bước, log) và nút bật / tắt Triton, nên không cần mở GitHub hay Argo CD;
   - nhiều model: bảng **Models** liệt kê mọi registered model trong MLflow; bấm một model (hoặc menu ở tên model đầu trang) để xem tiến độ, version, biểu đồ và nút của model đó;
   - chi phí: tháng này so với ngân sách $300, dự báo và chi phí từng ngày theo dịch vụ (AWS Budgets, Cost Explorer), tiền mỗi giờ của các node đang chạy, và chi phí ước tính của từng lần Release / Benchmark trong Lịch sử chạy.
+- CLI `portal/apollo.py` làm được mọi việc của trang từ terminal (xem `portal/README.md`).
+- Hoá đơn AWS đã nối ngày 16/12 (IAM role `apollo-mlops-portal`, chỉ đọc).
 - `portal.yml` tự build image và rollout qua GitOps khi có thay đổi trong `portal/`.
 
 **Kiểm tra**
 
-0. Phần hoá đơn AWS chỉ có sau ba bước (làm một lần, Tuấn làm): `terraform apply` stack foundation (tạo IAM role `apollo-mlops-portal` và Pod Identity association `portal/portal`), sync `envs/dev/portal/rbac.yaml` trong repo GitOps, rồi `kubectl -n portal rollout restart deploy/portal`. Chưa làm thì mục **Chi phí** chỉ có phần ước tính, kèm nhãn 🔒 *Chưa nối hoá đơn AWS*.
 1. Mở Portal và đăng nhập.
 2. Xem bảng **Models**, mục **Tiến độ theo kế hoạch** và dòng v2 (baseline) trong bảng **Model versions**.
 3. Nếu muốn, bấm **Benchmark** để xem **Luồng triển khai** chạy từng bước. Mỗi lần chạy giữ GPU khoảng 25 phút (khoảng 0,8 USD gồm cả node load gen; cột **Chi phí** trong **Lịch sử chạy** ghi ước tính từng lần), nên báo nhóm trước khi bấm. Các run chạy lần lượt, không song song.
@@ -295,9 +298,9 @@ Lượt này chạy từ Portal, nhưng log GitHub Actions của nó (run `45157
 
 | ID | Yêu cầu | Trạng thái | Hiện có / còn thiếu |
 | --- | --- | --- | --- |
-| DEL-01 | Repo đúng cấu trúc `src/ configs/ scripts/ triton_models/ benchmarks/ results/ docs/` | 🟡 | **Có:** repo serving của Nam đã đúng cấu trúc; Apollo có `docs/ infra/ portal/ scripts/`. **Thiếu:** khung DEL-01 cho Apollo nằm ở PR #2 (đã cập nhật 15/12, chờ merge); code train/KD/pruning chưa có trên Git. Cần chốt repo nào là repo nộp |
+| DEL-01 | Repo đúng cấu trúc `src/ configs/ scripts/ triton_models/ benchmarks/ results/ docs/` | 🟡 | **Có:** repo serving của Nam đã đúng cấu trúc; Apollo có `docs/ infra/ portal/ scripts/`. Khung DEL-01 của Apollo đã merge (PR #2). **Thiếu:** code baseline đang ở nhánh chưa có PR; code KD/pruning/PTQ chưa có trên Git. Cần chốt repo nào là repo nộp |
 | DEL-02 | Môi trường và deployment: container, phiên bản, hướng dẫn | 🟡 | **Có:** trên cloud, Terraform + Helm + GitOps với phiên bản pin (Triton/TensorRT 26.09, EKS 1.36, add-on EKS); repo serving có `docker/serving.Dockerfile` và hướng dẫn cài trên máy sạch. **Thiếu:** bảng phiên bản chung (`docs/versions.md`), Dockerfile cho train/TensorRT ở máy local |
-| DEL-03 | Code train/eval, KD, pruning, quantization; checkpoint hoặc link | 🟡 | **Có:** model baseline trên MLflow registry (v2), kèm sha256 checkpoint và ONNX. **Thiếu:** code train/KD/pruning/PTQ trên Git, model các variant |
+| DEL-03 | Code train/eval, KD, pruning, quantization; checkpoint hoặc link | 🟡 | **Có:** model baseline trên MLflow registry (v2), kèm sha256 checkpoint và ONNX. Code train/eval/export của baseline ở nhánh `feat/baseline-handoff-20261123`, chưa có PR. **Thiếu:** code KD/pruning/PTQ, model các variant |
 | DEL-04 | Benchmark package: script, raw CSV/JSON, metadata phần cứng, config, log | 🟡 | **Có:** đủ script, raw, metadata, config và log (`infra/benchmark`, repo serving, MLflow). **Thiếu:** mới có số đo của baseline, chưa có các variant |
 | DEL-05 | Technical report: bảng, biểu đồ, kết luận có bằng chứng | ❌ | Chờ benchmark các variant thật |
 | DEL-06 | Slides khoảng 30 trang, report khoảng 10–20 trang | ❌ | Mới có slides baseline (Hoàng) và slide MLOps overview (Nam) |
@@ -359,13 +362,13 @@ Repo chưa có git tag `cp1`–`cp5` nào.
 
 ## 4. Việc còn lại trước bàn giao
 
-| # | Việc | Owner | Xong khi | Trạng thái 15/12 |
+| # | Việc | Owner | Xong khi | Trạng thái 16/12 |
 | --- | --- | --- | --- | --- |
 | 1 | Đăng ký Model version thật: baseline FP32, FP16, INT8 (kèm `calibration.cache` từ ảnh train), KD, pruned | Hoàng (baseline), Mạnh (các variant) | Mỗi variant là một version trong MLflow `resnet18-cifar10` và hiện trên Portal (mục 5) | 🟡 Baseline xong (v2). FP16, INT8, KD, pruned chưa có |
 | 2 | Release rồi Benchmark từng version trên Portal (khoảng 25 phút mỗi version, chạy lần lượt, báo nhóm trước) | Người đăng ký; Nam kiểm kết quả | `metadata.json` có `status: completed`, `failed_points: []` | 🟡 Baseline xong (23/11) |
 | 3 | Bảng so sánh và biểu đồ cho report: accuracy vs throughput, latency vs concurrency, VRAM vs throughput | Nam | Mỗi con số truy về được một MLflow run | ❌ Chờ các variant |
-| 4 | Đưa code train/KD/pruning/PTQ lên Git, kèm link checkpoint và sha256 | Hoàng, Mạnh | PR merge, CI xanh | ❌ |
-| 5 | Merge PR #2 (khung repo, README tổng); viết bảng phiên bản | Tuấn | README dẫn được người mới chạy từ đầu | 🟡 PR #2 đã cập nhật, chờ merge |
+| 4 | Đưa code train/KD/pruning/PTQ lên Git, kèm link checkpoint và sha256 | Hoàng, Mạnh | PR merge, CI xanh | 🟡 Code baseline ở nhánh `feat/baseline-handoff-20261123`, chưa mở PR. KD/pruning/PTQ chưa có |
+| 5 | Merge PR #2 (khung repo, README tổng); viết bảng phiên bản | Tuấn | README dẫn được người mới chạy từ đầu | 🟡 PR #2 đã merge. Còn bảng phiên bản |
 | 6 | Repo serving: đổi tên metric DCGM sang tên DCGM 4.x; xử lý PR #11; mời Nam vào Apollo | Nam, Tuấn | Truy vấn GPU trong repo serving trả về dữ liệu | ✅ Xong 23/11 |
 | 7 | Ghi các điểm ↔ ở mục 3.5 vào Decision Log | Tuấn | Handbook khớp với thực tế | ❌ |
 | 8 | Một người không viết code chạy lại end-to-end theo README, có biên bản (REPRO-04) | Mạnh (tester) | Có biên bản, lỗi gặp phải đã sửa | ❌ |
