@@ -88,6 +88,35 @@ module "pod_identity_gpu_runner" {
   inline_policies = { BuildAndPushTriton = data.aws_iam_policy_document.gpu_runner.json }
 }
 
+# ---------------------------------------------------------------- Model Portal (cost panel)
+
+# Read-only: this month's spend and forecast from the platform's budget (module.budget) and the cost per
+# day from Cost Explorer. Budgets is limited to that budget. Cost Explorer has no resource-level or region
+# condition: the role can read the whole (shared) account's cost data, although the portal only asks for
+# ap-northeast-2. Drop ReadCostAndUsage if that is not acceptable; the portal then shows Budgets figures only.
+data "aws_iam_policy_document" "portal" {
+  statement {
+    sid       = "ReadCostAndUsage"
+    actions   = ["ce:GetCostAndUsage"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "ReadPlatformBudget"
+    actions   = ["budgets:ViewBudget"]
+    resources = [module.budget.arn]
+  }
+}
+
+module "pod_identity_portal" {
+  source = "../../../modules/pod-identity"
+
+  name            = "${var.cluster_name}-portal"
+  cluster_name    = module.eks.name
+  namespace       = var.portal_service_account.namespace
+  service_account = var.portal_service_account.name
+  inline_policies = { ReadCost = data.aws_iam_policy_document.portal.json }
+}
+
 # ---------------------------------------------------------------- Cluster Autoscaler
 
 # Read-only discovery anywhere; scaling actions only on Auto Scaling groups tagged for this cluster

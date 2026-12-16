@@ -83,7 +83,7 @@ Mỗi mục gồm ba phần: **Đã làm**, **Kiểm tra** (ở đâu, làm gì)
 
 - Job `terraform` xanh.
 - `plan` báo `No changes`, nghĩa là hạ tầng thật khớp với code.
-- Lúc không có việc, thẻ **Triton đang phục vụ** trên Portal ở trạng thái *Đang tắt* (replicas 0) và không có node GPU nào chạy.
+- Lúc không có việc, ô **Triton** trên Portal ở trạng thái *Đang tắt* (replicas 0), và mục **Phần cứng** cho thấy GPU tắt, node group GPU L4 là 0/2.
 
 ### 2.2 GitOps và Argo CD
 
@@ -139,7 +139,7 @@ Chi tiết xem [`infra/release/README.md`](../infra/release/README.md).
 **Kiểm tra**
 
 - Vào **Actions → release**. Run chạy trọn đầu tiên là [44669359621](https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo/actions/runs/44669359621) (20/11). Mở step *Release the Model version* để xem log build.
-- Thẻ **Triton đang phục vụ** trên Portal hiện tag mới (`model_version_id`). Trạng thái là *Đang phục vụ* nếu Triton đang bật, *Đang tắt* nếu replicas 0.
+- Ô **Model version** trong dải tóm tắt trên Portal hiện tag mới (`model_version_id`). Trạng thái là *Đang phục vụ* nếu Triton đang bật, *Đang tắt* nếu replicas 0.
 
 **Đúng khi**
 
@@ -204,22 +204,29 @@ Lượt này chạy từ Portal, nhưng log GitHub Actions của nó (run `45157
   - version đang serve và tiến độ 5 nhóm variant so với Charter §3;
   - danh sách Model version (placeholder đánh dấu riêng, xếp cuối);
   - nút **Release** và **Benchmark**, mỗi nút gọi workflow trên GitHub Actions;
-  - tiến độ run trực tiếp, tự refresh mỗi 10 giây;
-  - bảng so sánh với baseline FP32 (Δ Top-1, ×throughput) và biểu đồ lấy từ MLflow.
+  - tiến độ run trực tiếp, tự refresh mỗi 10 giây (có nút tạm dừng);
+  - phần cứng: GPU L4 trực tiếp từ DCGM (GPU %, Tensor core %, VRAM, công suất, nhiệt độ, xung) hoặc đỉnh 30 ngày khi GPU tắt, và số node của từng node group;
+  - Δ Top-1 và ×throughput so với baseline FP32 ngay trong bảng Model versions, cùng biểu đồ lấy từ MLflow (gồm GPU util theo concurrency);
+  - nhiều model: bảng **Models** liệt kê mọi registered model trong MLflow; bấm một model (hoặc menu ở tên model đầu trang) để xem tiến độ, version, biểu đồ và nút của model đó;
+  - chi phí: tháng này so với ngân sách $300, dự báo và chi phí từng ngày theo dịch vụ (AWS Budgets, Cost Explorer), tiền mỗi giờ của các node đang chạy, và chi phí ước tính của từng lần Release / Benchmark trong Lịch sử chạy.
 - `portal.yml` tự build image và rollout qua GitOps khi có thay đổi trong `portal/`.
 
 **Kiểm tra**
 
+0. Phần hoá đơn AWS chỉ có sau ba bước (làm một lần, Tuấn làm): `terraform apply` stack foundation (tạo IAM role `apollo-mlops-portal` và Pod Identity association `portal/portal`), sync `envs/dev/portal/rbac.yaml` trong repo GitOps, rồi `kubectl -n portal rollout restart deploy/portal`. Chưa làm thì mục **Chi phí** chỉ có phần ước tính, kèm nhãn 🔒 *Chưa nối hoá đơn AWS*.
 1. Mở Portal và đăng nhập.
-2. Xem mục **Tiến độ theo kế hoạch** và thẻ v2 (baseline).
-3. Nếu muốn, bấm **Benchmark** để xem checklist tiến độ. Mỗi lần chạy giữ GPU khoảng 25 phút (khoảng 0,5 USD), nên báo nhóm trước khi bấm. Các run chạy lần lượt, không song song.
+2. Xem bảng **Models**, mục **Tiến độ theo kế hoạch** và dòng v2 (baseline) trong bảng **Model versions**.
+3. Nếu muốn, bấm **Benchmark** để xem **Luồng triển khai** chạy từng bước. Mỗi lần chạy giữ GPU khoảng 25 phút (khoảng 0,8 USD gồm cả node load gen; cột **Chi phí** trong **Lịch sử chạy** ghi ước tính từng lần), nên báo nhóm trước khi bấm. Các run chạy lần lượt, không song song.
 
 **Đúng khi**
 
-- Ô **Baseline FP32** ở trạng thái "Đã benchmark", trỏ tới v2.
-- Thẻ v2 hiện Top-1 94,85 %, Triton khớp offline, tối đa 7.908 ảnh/s.
-- Trong **So sánh các version**, v2 là "mốc so sánh"; placeholder v1 không có Δ hay ×.
-- Biểu đồ độ chính xác so với tốc độ, throughput và latency theo concurrency có dữ liệu.
+- Ô **Baseline FP32** trong **Tiến độ theo kế hoạch** có dấu ✓ (đã benchmark) và trỏ tới v2.
+- Dòng v2 hiện Top-1 94,85 %, tối đa 7.908 ảnh/s, cột Smoke test có dấu ✓ (Triton khớp offline).
+- Trong bảng **Model versions**, v2 được đánh dấu "mốc"; placeholder v1 không có Δ hay ×.
+- Mục **Phần cứng** hiện NVIDIA L4: lúc GPU tắt là *Đỉnh 30 ngày* và lần bật cuối; lúc đang Benchmark là 6 đồng hồ trực tiếp. Ô **Node EKS** hiện node group `system` đang chạy.
+- Biểu đồ Top-1 so với throughput, throughput, latency và GPU util theo concurrency có dữ liệu.
+- Mục **Chi phí** hiện *Tháng 12/2026* với số đã dùng / $300, dự báo, biểu đồ 30 ngày; ô **Lúc này** hiện khoảng $0,2/giờ khi GPU tắt (2 node hệ thống spot + EKS + load balancer), khoảng $1,2/giờ khi chỉ có GPU L4, và trên $1,5/giờ khi node load gen cũng chạy (bước đo của Benchmark).
+- Bảng **Models** có dòng `resnet18-cifar10` với nhãn trạng thái Triton; bấm tên model thì link đổi thành `?m=resnet18-cifar10` và các mục bên dưới vẫn là model đó.
 
 ### 2.7 Monitoring
 
@@ -375,10 +382,10 @@ Dành cho Hoàng và Mạnh khi đưa variant thật lên. Lệnh đầy đủ �
 | --- | --- | --- |
 | 1 | Trong repo serving: `uv run serving validate --model-version <thư mục>` | Không có lỗi contract. Thư mục có `model.onnx` và `meta.yaml` (thêm `calibration.cache` nếu là INT8) |
 | 2 | Trong repo Apollo: `python scripts/register_model_version.py <thư mục>`, với biến môi trường MLflow là tài khoản của bạn | In ra `registered resnet18-cifar10 version N` |
-| 3 | Mở Portal | Có thẻ version N với đúng `variant`, `target_precision`, Top-1 offline |
-| 4 | Bấm **Release** | Checklist chạy hết, run xanh. Thẻ **Triton đang phục vụ** hiện tag mới (`model_version_id`). Release không tự bật Triton, nên trạng thái có thể vẫn là *Đang tắt*. Lần đầu có thể mất 10–30 phút vì phải build Engine |
-| 5 | Bấm **Benchmark** (Benchmark tự release nếu bạn bỏ qua bước 4) | Trong lúc chạy, trạng thái chuyển sang *Đang phục vụ*. Run xanh trên GitHub Actions. Thẻ version có số ảnh/s và dòng "Triton khớp offline" |
+| 3 | Mở Portal | Bảng **Model versions** có dòng version N với đúng `variant`, `target_precision`, Top-1 offline |
+| 4 | Bấm **Release** | Checklist chạy hết, run xanh. Ô **Model version** trong dải tóm tắt hiện tag mới (`model_version_id`). Release không tự bật Triton, nên trạng thái có thể vẫn là *Đang tắt*. Lần đầu có thể mất 10–30 phút vì phải build Engine |
+| 5 | Bấm **Benchmark** (Benchmark tự release nếu bạn bỏ qua bước 4) | Trong lúc chạy, trạng thái chuyển sang *Đang phục vụ*. Run xanh trên GitHub Actions. Dòng của version có số ảnh/s và dấu ✓ ở cột Smoke test (Triton khớp offline) |
 | 6 | Mở MLflow → experiment `benchmark` → run mới nhất | `status: completed`, `failed_points: []`, đủ 12 điểm, CV < 5 % |
-| 7 | Mở mục **So sánh các version** trên Portal | Version mới nằm cạnh các version khác trong bảng và biểu đồ |
+| 7 | Xem bảng **Model versions** và mục **Kết quả benchmark** trên Portal | Dòng version mới có Δ Top-1 và ×throughput so với mốc baseline FP32; version mới có điểm và đường riêng trên các biểu đồ |
 
 Bước 5 báo đỏ thì gửi link run GitHub Actions cho Tuấn và Nam. Log của Job còn giữ trên Loki và trong artifact của run.
