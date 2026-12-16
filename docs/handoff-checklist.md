@@ -206,14 +206,17 @@ Lượt này chạy từ Portal, nhưng log GitHub Actions của nó (run `45157
   - nút **Release** và **Benchmark**, mỗi nút gọi workflow trên GitHub Actions;
   - tiến độ run trực tiếp, tự refresh mỗi 10 giây (có nút tạm dừng);
   - phần cứng: GPU L4 trực tiếp từ DCGM (GPU %, Tensor core %, VRAM, công suất, nhiệt độ, xung) hoặc đỉnh 30 ngày khi GPU tắt, và số node của từng node group;
-  - Δ Top-1 và ×throughput so với baseline FP32 ngay trong bảng Model versions, cùng biểu đồ lấy từ MLflow (gồm GPU util theo concurrency).
+  - Δ Top-1 và ×throughput so với baseline FP32 ngay trong bảng Model versions, cùng biểu đồ lấy từ MLflow (gồm GPU util theo concurrency);
+  - nhiều model: bảng **Models** liệt kê mọi registered model trong MLflow; bấm một model (hoặc menu ở tên model đầu trang) để xem tiến độ, version, biểu đồ và nút của model đó;
+  - chi phí: tháng này so với ngân sách $300, dự báo và chi phí từng ngày theo dịch vụ (AWS Budgets, Cost Explorer), tiền mỗi giờ của các node đang chạy, và chi phí ước tính của từng lần Release / Benchmark trong Lịch sử chạy.
 - `portal.yml` tự build image và rollout qua GitOps khi có thay đổi trong `portal/`.
 
 **Kiểm tra**
 
+0. Phần hoá đơn AWS chỉ có sau ba bước (làm một lần, Tuấn làm): `terraform apply` stack foundation (tạo IAM role `apollo-mlops-portal` và Pod Identity association `portal/portal`), sync `envs/dev/portal/rbac.yaml` trong repo GitOps, rồi `kubectl -n portal rollout restart deploy/portal`. Chưa làm thì mục **Chi phí** chỉ có phần ước tính, kèm nhãn 🔒 *Chưa nối hoá đơn AWS*.
 1. Mở Portal và đăng nhập.
-2. Xem mục **Tiến độ theo kế hoạch** và dòng v2 (baseline) trong bảng **Model versions**.
-3. Nếu muốn, bấm **Benchmark** để xem **Luồng triển khai** chạy từng bước. Mỗi lần chạy giữ GPU khoảng 25 phút (khoảng 0,5 USD), nên báo nhóm trước khi bấm. Các run chạy lần lượt, không song song.
+2. Xem bảng **Models**, mục **Tiến độ theo kế hoạch** và dòng v2 (baseline) trong bảng **Model versions**.
+3. Nếu muốn, bấm **Benchmark** để xem **Luồng triển khai** chạy từng bước. Mỗi lần chạy giữ GPU khoảng 25 phút (khoảng 0,8 USD gồm cả node load gen; cột **Chi phí** trong **Lịch sử chạy** ghi ước tính từng lần), nên báo nhóm trước khi bấm. Các run chạy lần lượt, không song song.
 
 **Đúng khi**
 
@@ -222,6 +225,8 @@ Lượt này chạy từ Portal, nhưng log GitHub Actions của nó (run `45157
 - Trong bảng **Model versions**, v2 được đánh dấu "mốc"; placeholder v1 không có Δ hay ×.
 - Mục **Phần cứng** hiện NVIDIA L4: lúc GPU tắt là *Đỉnh 30 ngày* và lần bật cuối; lúc đang Benchmark là 6 đồng hồ trực tiếp. Ô **Node EKS** hiện node group `system` đang chạy.
 - Biểu đồ Top-1 so với throughput, throughput, latency và GPU util theo concurrency có dữ liệu.
+- Mục **Chi phí** hiện *Tháng 12/2026* với số đã dùng / $300, dự báo, biểu đồ 30 ngày; ô **Lúc này** hiện khoảng $0,2/giờ khi GPU tắt (2 node hệ thống spot + EKS + load balancer), khoảng $1,2/giờ khi chỉ có GPU L4, và trên $1,5/giờ khi node load gen cũng chạy (bước đo của Benchmark).
+- Bảng **Models** có dòng `resnet18-cifar10` với nhãn trạng thái Triton; bấm tên model thì link đổi thành `?m=resnet18-cifar10` và các mục bên dưới vẫn là model đó.
 
 ### 2.7 Monitoring
 

@@ -4,8 +4,8 @@ https://portal.3-39-32-158.sslip.io. Đăng nhập bằng **tài khoản MLflow*
 
 Trang gồm (từ trên xuống). Trang dùng icon và logo, ít chữ. Rê chuột lên một mục để xem giải thích đầy đủ.
 
-- **Đầu trang**: tên model và các thành phần, mỗi thành phần có logo: PyTorch ResNet-18, CIFAR-10, ONNX, TensorRT · Triton, GPU L4, EKS, Seoul. Thanh trên cùng có link MLflow, Grafana, Argo CD, GitHub Actions; màn hẹp chỉ còn logo.
-- **Dải tóm tắt**: Triton (*Đang phục vụ* / *Đang khởi động* kèm lý do, ví dụ "chờ node GPU L4" / *Lỗi khởi động* / *Đang tắt*), Model version gắn với Triton, Top-1 offline và throughput của nó, tác vụ đang chạy hoặc lần chạy gần nhất.
+- **Đầu trang**: tên model đang xem và các thành phần, mỗi thành phần có logo: kiến trúc (tag `source.arch`, ví dụ ResNet-18), dataset (tag `dataset.name`), ONNX, TensorRT · Triton, GPU L4, EKS, Seoul. Có từ 2 model trở lên thì bấm vào tên model để đổi model. Thanh trên cùng có link MLflow, Grafana, Argo CD, GitHub Actions; màn hẹp chỉ còn logo.
+- **Dải tóm tắt**: Triton (*Đang phục vụ* / *Đang khởi động* kèm lý do, ví dụ "chờ node GPU L4" / *Lỗi khởi động* / *Đang tắt*), Model version gắn với Triton, Top-1 offline và throughput của nó, tác vụ đang chạy hoặc lần chạy gần nhất, chi phí tháng này / ngân sách (hoặc ước tính theo giờ khi chưa nối hoá đơn AWS).
 - **Luồng triển khai**: 5 bước Đăng ký (MLflow) → Release → Deploy (Argo CD) → Benchmark → Theo dõi (Grafana). Bấm vào một bước để mở công cụ tương ứng.
   - Khi có tác vụ: bước đã xong có dấu ✓, bước đang chạy có viền xanh. Bên dưới là checklist ngắn: Chuẩn bị → Build engine → Bật Triton → Đo hiệu năng → Tắt GPU. Bước lỗi có dấu ✗.
   - Trang tự cập nhật mỗi 10 giây mà không nhảy về đầu trang. Nút đếm ngược ở góc phải đầu trang: bấm để tạm dừng / chạy tiếp.
@@ -14,10 +14,21 @@ Trang gồm (từ trên xuống). Trang dùng icon và logo, ít chữ. Rê chu�
   - GPU tắt: giá trị lớn nhất trong 30 ngày, lần bật cuối, số lần bật và tổng giờ GPU trong 30 ngày.
   - Thông số L4 (Ada Lovelace, 24 GB GDDR6, 300 GB/s, 72 W) và driver NVIDIA. Rê chuột lên tên GPU để xem TFLOPS.
   - **Node EKS**: số node đang chạy của từng nhóm (GPU L4 tối đa 2, Load gen tối đa 1, Hệ thống), loại máy và spot / on-demand.
-- **Tiến độ theo kế hoạch**: 5 ô cho 5 nhóm variant Charter §3 yêu cầu: baseline FP32, TensorRT FP16, PTQ INT8, distillation, pruning.
+- **Chi phí** (USD, toàn bộ chi phí AWS ở Seoul: chỉ Apollo chạy ở đó):
+  - **Tháng này** (hoá đơn AWS): đã dùng / ngân sách $300, AWS dự báo cả tháng, còn lại, tháng trước. Nhãn *Trong ngân sách* / *Dự báo vượt ngân sách* / *Vượt ngân sách*.
+  - Biểu đồ cột 30 ngày qua theo dịch vụ: EC2, EKS, EC2 khác (ổ EBS, snapshot, truyền dữ liệu giữa AZ), mạng (load balancer, IPv4), khác (S3, ECR, …). Rê chuột lên một cột để xem số tiền ngày đó. Hôm nay chưa có (Cost Explorer trễ khoảng một ngày). Chú thích màu ghi số từ đầu tháng của từng dịch vụ. Credit hay refund (số âm) không vẽ thành cột, nhưng vẫn trừ vào tổng.
+  - **Lúc này** (ước tính): tiền mỗi giờ của các node đang chạy (GPU L4, load gen, hệ thống), cộng phần nền (EKS, load balancer, IP, ổ đĩa PVC). Số theo ngày và tháng chỉ nhân phần luôn chạy (node hệ thống và phần nền), vì GPU và load gen tự tắt. Dòng GPU / load gen có viền vàng khi đang bật. Dưới cùng: giờ GPU 30 ngày qua quy ra tiền. Khi GPU đang bật, ô này tự cập nhật cùng mục Phần cứng.
+  - Số tháng lấy từ AWS Budgets và Cost Explorer (Portal đọc lại mỗi giờ và mỗi 6 giờ; Cost Explorer tính $0,01 mỗi lần gọi). Số "Lúc này" tính từ bảng giá công khai AWS Seoul trong `portal/billing.py` (cập nhật 16/12/2026; giá spot thay đổi theo giờ).
+  - Chưa nối hoá đơn AWS (chưa có Pod Identity cho Portal) thì chỉ hiện phần ước tính, kèm nhãn 🔒 *Chưa nối hoá đơn AWS*.
+  - Lần đọc AWS gần nhất bị lỗi thì Portal giữ số của lần đọc trước và gắn dấu ⚠ *Số liệu cũ*. Sang tháng mới, số Budgets của tháng trước không được hiện thành tháng này: Portal dùng tổng Cost Explorer của tháng mới cho tới khi Budgets có số.
+- **Models**: mọi registered model trong MLflow, mỗi model một dòng: kiến trúc và dataset, số version, tiến độ 5 nhóm variant (5 chấm), Top-1 tốt nhất, ảnh/s tối đa, lần cập nhật. Model Triton đang gắn có nhãn trạng thái, model có tác vụ đang chạy có nhãn *Đang chạy*. Bấm tên model để xem các mục bên dưới cho model đó (link `?m=<tên>`, gửi cho người khác được). Mặc định là model Triton đang gắn.
+  - Thêm model: đăng ký version đầu tiên bằng `scripts/register_model_version.py --name <tên-model>` (cùng hợp đồng `meta.yaml`). Tên model chỉ gồm chữ, số, `.`, `_`, `-` (workflow chỉ nhận như vậy).
+  - `model_version_id` phải khác nhau giữa mọi model, vì nó cũng là tag image trên ECR (`resnet18-triton` dùng chung).
+  - Triton chỉ phục vụ một model version tại một thời điểm. Benchmark hiện đo trên CIFAR-10 (input 3×32×32), nên model khác dataset cần sửa `infra/benchmark/` trước.
+- **Tiến độ theo kế hoạch** (của model đang xem): 5 ô cho 5 nhóm variant Charter §3 yêu cầu: baseline FP32, TensorRT FP16, PTQ INT8, distillation, pruning.
   - Ký hiệu: ✓ xanh là đã benchmark, chấm vàng là đã đăng ký, ô viền đứt là chưa có.
   - Trạng thái dựa vào tag `variant` và `target_precision` của các version. Version thiếu tag `variant` thì lấy từ `model_version_id` (ví dụ `resnet18-ptq-int8-int8-v1` → `ptq-int8`).
-- **Model versions**: bảng, mỗi version một dòng: precision, variant, Top-1, ảnh/s tối đa, p95, VRAM, smoke test và các nút.
+- **Model versions** (của model đang xem): bảng, mỗi version một dòng: precision, variant, Top-1, ảnh/s tối đa, p95, VRAM, smoke test và các nút.
   - Dưới Top-1 là chênh lệch so với mốc (điểm %), dưới ảnh/s là số lần nhanh hơn mốc (×N). Mốc là **baseline FP32 mới nhất đã benchmark**, dòng đó ghi "mốc". Placeholder không được so sánh.
   - Smoke test: ✓ là Top-1 qua Triton khớp offline (lệch ≤ 0,5 điểm %), ✗ kèm độ lệch nếu không khớp.
   - Benchmark `partial` có dấu ⚠, benchmark lỗi có dấu ✗.
@@ -36,8 +47,8 @@ Trang gồm (từ trên xuống). Trang dùng icon và logo, ít chữ. Rê chu�
   - Mỗi version giữ một màu trên mọi biểu đồ.
 - **Lịch sử chạy**: 8 run gần nhất.
   - Kết quả hiện bằng icon: ✓ thành công, ✗ lỗi, ⦸ đã huỷ, đồng hồ là đang chờ.
-  - Mỗi run có tên tác vụ, version (bấm để tới dòng của nó) và người bấm. Logo GitHub nghĩa là chạy từ GitHub, icon cửa sổ nghĩa là chạy từ Portal.
-  - Có thời điểm chạy và thời lượng. Rê chuột lên thời điểm để xem giờ Việt Nam.
+  - Mỗi run có tên tác vụ, version (bấm để tới dòng của nó), tên model (khi có từ 2 model) và người bấm. Logo GitHub nghĩa là chạy từ GitHub, icon cửa sổ nghĩa là chạy từ Portal.
+  - Có thời điểm chạy, thời lượng và chi phí ước tính theo thời gian từng bước (GitHub jobs API): node GPU L4 từ lúc bắt đầu build / bật Triton tới lúc xong, node load gen trong bước đo, mỗi node thêm 10 phút chờ Cluster Autoscaler tắt. Run đang xếp hàng, hoặc lỗi trước khi cần GPU, ghi "–". Không tính thời gian giữ GPU sau Benchmark và phí truyền dữ liệu giữa hai AZ (node GPU có thể ở AZ khác node load gen). Rê chuột lên thời điểm để xem giờ Việt Nam.
 
 Khi một nguồn dữ liệu lỗi, trang vẫn hiện phần còn lại và ghi rõ nguồn nào lỗi (ví dụ "token GitHub sai hoặc hết hạn", "Không đọc được MLflow registry"), không hiện thành "chưa có gì".
 
@@ -47,7 +58,9 @@ Mẹo khi demo:
 - Release và Benchmark chạy lần lượt: bấm khi đang có tác vụ thì yêu cầu xếp hàng chờ tới lượt.
 - Muốn gọi thử Triton sau khi đo thì bật ô ⏻ cạnh nút Benchmark. Xong nhớ tắt GPU: chạy Benchmark lại mà không bật ô đó, hoặc đặt `replicas: 0` trong GitOps.
 
-Portal không lưu gì cả: dữ liệu đọc từ MLflow (bằng tài khoản của bạn), từ Kubernetes (Deployment và pod `serving/triton`, danh sách node; chỉ đọc), từ Mimir (số đo GPU) và từ GitHub Actions.
+Portal không lưu gì cả: dữ liệu đọc từ MLflow (bằng tài khoản của bạn), từ Kubernetes (Deployment và pod `serving/triton`, danh sách node và persistent volume; chỉ đọc), từ Mimir (số đo GPU), từ GitHub Actions và từ AWS Budgets / Cost Explorer (IAM role `apollo-mlops-portal` qua EKS Pod Identity, chỉ đọc: `ce:GetCostAndUsage` và `budgets:ViewBudget` trên budget của platform; Terraform `infra/terraform/environments/dev/foundation/iam.tf`). Portal gọi AWS bằng HTTPS và tự ký SigV4 (`portal/billing.py`), image không cần AWS SDK. Sau khi tạo Pod Identity association lần đầu, cần khởi động lại Portal (`kubectl -n portal rollout restart deploy/portal`) để pod nhận quyền.
+
+Lưu ý quyền Cost Explorer: `ce:GetCostAndUsage` không giới hạn được theo region hay budget, nên role của Portal đọc được chi phí của **cả tài khoản AWS dùng chung**, không chỉ Seoul. Portal chỉ hỏi ap-northeast-2, nhưng ai chiếm được pod Portal thì đọc được hoá đơn của các region khác (chỉ đọc, không sửa được gì). Nếu chủ tài khoản không chấp nhận điều này, bỏ statement `ReadCostAndUsage` trong `iam.tf`: Portal vẫn chạy, chỉ còn số Budgets (đã dùng, dự báo), không còn biểu đồ theo ngày.
 
 Biến môi trường `PORTAL_OPERATORS` (danh sách tài khoản MLflow, cách nhau bằng dấu phẩy) giới hạn ai được bấm Release / Benchmark; để trống thì ai đăng nhập được cũng bấm được. Tài khoản khác chỉ xem.
 

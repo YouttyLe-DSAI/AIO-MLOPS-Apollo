@@ -2,6 +2,7 @@
 
 import base64
 import time
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -30,6 +31,7 @@ DONE_RUN = {"id": 7, "status": "completed", "conclusion": "success", "display_ti
             "html_url": "https://x/7", "created_at": "2026-11-20T03:40:00Z", "run_started_at": "2026-11-20T03:40:05Z",
             "updated_at": "2026-11-20T03:52:00Z"}
 GPU_OFF = {"gpus": [], "history": {"gpus": 0}, "error": None}
+NO_BILL = {"connected": False, "budget": None, "days": None, "error": None}
 NODES = [{"name": "ip-10-0-1-1", "role": "system", "type": "t3.large", "capacity": "SPOT", "zone": "ap-northeast-2a",
           "ready": True, "created": "2026-11-01T00:00:00Z"}]
 
@@ -54,11 +56,21 @@ def client(monkeypatch, tmp_path):
     calls = {"dispatch": []}
     state = {"runs": [DONE_RUN], "steps": [], "metrics": {}, "login": 200, "runs_status": 200}
 
+    def names():
+        return [mv.get("name", "resnet18-cifar10") for mv in state.get("versions", VERSIONS)["model_versions"]]
+
     def fake_get(url, **kw):
         if url.endswith("/registered-models/search"):
-            return FakeResponse(state["login"] if kw["auth"] == ("hoang", "secret") else 401)
+            status = state["login"] if kw["auth"] == ("hoang", "secret") else 401
+            if kw["params"].get("max_results") == 1:  # the login check
+                return FakeResponse(status)
+            status = state.get("versions_status", status)
+            return FakeResponse(status, {"registered_models": [{"name": n} for n in sorted(set(names()) | set(state.get("empty", [])))]})
         if url.endswith("/model-versions/search"):
-            return FakeResponse(state.get("versions_status", 200), state.get("versions", VERSIONS))
+            wanted = kw["params"].get("filter", "").removeprefix("name='").removesuffix("'")
+            mvs = [{"name": "resnet18-cifar10", **mv} for mv in state.get("versions", VERSIONS)["model_versions"]]
+            mvs = [mv for mv in mvs if not wanted or mv["name"] == wanted]
+            return FakeResponse(state.get("versions_status", 200), {"model_versions": mvs})
         if url.endswith("/runs/get"):
             metrics = [{"key": k, "value": v} for k, v in state["metrics"].items()]
             return FakeResponse(200, {"run": {"data": {"metrics": metrics}}})
@@ -78,6 +90,8 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(portal, "triton_pods", lambda: [])
     monkeypatch.setattr(portal, "cluster_nodes", lambda: state.get("nodes", NODES))
     monkeypatch.setattr(portal, "gpu_status", lambda: state.get("gpu", GPU_OFF))
+    monkeypatch.setattr(portal, "cluster_volumes", lambda: state.get("volumes", 30.0))
+    monkeypatch.setattr(portal.billing, "bill", lambda: state.get("bill", NO_BILL))
     token = tmp_path / "token"
     token.write_text("ghp_test\n")
     monkeypatch.setattr(portal, "GITHUB_TOKEN_FILE", token)
@@ -375,3 +389,268 @@ def test_gpu_status_from_mimir(monkeypatch):
     portal._hw_cache.clear()
     monkeypatch.setattr(portal, "prom_query", lambda q: None)
     assert portal.gpu_status()["error"] == "Không đọc được Mimir"
+
+
+def bill_for(today, actual=42.1, forecast=96.5, error=None):
+    days = {}
+    for i in range(1, 46):  # since the first day of last month, up to yesterday
+        d = today - timedelta(days=i)
+        days[d] = {"ec2": 2.0, "eks": 2.4, "disk": 0.3, "net": 0.15, "other": 0.02}
+    days[today - timedelta(days=3)]["ec2"] = 9.0  # a benchmark day
+    return {"connected": True, "error": error, "stale": error is not None, "days": days,
+            "budget": {"limit": 300.0, "actual": actual, "forecast": forecast, "read": time.time() - 120,
+                       "month": f"{today:%Y-%m}"}}
+
+
+def test_cost_section_from_the_aws_bill(client):
+    today = datetime.now(UTC).date()
+    client.state["bill"] = bill_for(today)
+    body = client.get("/", headers=AUTH).text
+    cost = body[body.index('id="cost"'):body.index('id="plan"') if 'id="plan"' in body else None]
+    assert f"Chi phí tháng {today.month}" in body and "$42.10" in body and "/ $300" in body  # summary strip
+    assert "Trong ngân sách" in cost and "$96.50" in cost and "$257.90" in cost  # spent, forecast, left
+    assert cost.count('class="bar"') == 60  # 30 days, wide and narrow chart
+    assert "EC2 <b>" in cost and "EKS <b>" in cost and "đọc 2 phút trước" in cost
+    prev = today.replace(day=1) - timedelta(days=1)
+    assert f"Tháng {prev.month}" in cost
+
+
+def test_cost_over_budget_and_stale_numbers_are_flagged(client):
+    today = datetime.now(UTC).date()
+    client.state["bill"] = bill_for(today, actual=120.0, forecast=320.0, error="Không gọi được AWS")
+    body = client.get("/", headers=AUTH).text
+    assert "Dự báo vượt ngân sách" in body and "số liệu dưới là lần đọc trước" in body
+    client.state["bill"] = bill_for(today, actual=310.0, forecast=330.0)
+    body = client.get("/", headers=AUTH).text
+    assert "Vượt ngân sách" in body and "$10.00" in body and "$-" not in body
+
+
+def test_last_months_budget_is_not_shown_as_this_month(client):
+    today = datetime.now(UTC).date()
+    b = bill_for(today, actual=310.0, forecast=330.0)
+    b["budget"]["month"] = f"{today.replace(day=1) - timedelta(days=1):%Y-%m}"  # read before the month changed
+    client.state["bill"] = b
+    body = client.get("/", headers=AUTH).text
+    assert "Vượt ngân sách" not in body and "$310.00" not in body
+    assert "Cost Explorer; AWS Budgets chưa có số" in body  # falls back to the daily costs of this month
+
+
+def test_credits_do_not_break_the_chart(client):
+    today = datetime.now(UTC).date()
+    b = bill_for(today)
+    for d, v in b["days"].items():
+        v["other"] = -9.0  # a credit bigger than the day's usage
+    client.state["bill"] = b
+    body = client.get("/", headers=AUTH).text
+    cost = body[body.index('id="cost"'):]
+    assert cost.count('class="bar"') == 60 and "$-" not in cost and "−$" in cost
+
+
+def test_cost_estimate_without_the_bill(client):
+    client.state["nodes"] = [
+        {"name": "a", "role": "system", "type": "m5.large", "capacity": "SPOT", "zone": "z", "ready": True, "created": None},
+        {"name": "b", "role": "system", "type": "m5.large", "capacity": "SPOT", "zone": "z", "ready": True, "created": None},
+        {"name": "g", "role": "gpu", "type": "g6.xlarge", "capacity": "ON_DEMAND", "zone": "z", "ready": True, "created": None}]
+    client.state["gpu"] = {"gpus": [], "history": {"gpus": 3, "hours": 2.7, "last_seen": time.time() - 86400}, "error": None}
+    body = client.get("/", headers=AUTH).text
+    rate = portal.billing.hourly(client.state["nodes"], 30.0)["total"]
+    assert "Chưa nối hoá đơn AWS" in body and f"≈ ${rate:.2f}" in body and "ước tính lúc này" in body
+    assert 'class="hot"' in body  # the GPU node is the expensive line
+    assert "GPU 30 ngày: 2.7 giờ ≈ $2.75" in body
+    client.state["nodes"] = None  # node list unreadable: no estimate, no crash
+    body = client.get("/", headers=AUTH).text
+    assert "chưa đọc được" in body and "Chưa đọc được danh sách node." in body
+
+
+def test_run_history_shows_an_estimated_cost(client):
+    client.state["steps"] = [
+        {"name": "Set up job", "status": "completed", "conclusion": "success",
+         "started_at": "2026-11-20T03:40:05Z", "completed_at": "2026-11-20T03:40:20Z"},
+        {"name": "Build TensorRT Engine and Serving image", "status": "completed", "conclusion": "success",
+         "started_at": "2026-11-20T03:41:00Z", "completed_at": "2026-11-20T03:51:00Z"}]
+    body = client.get("/", headers=AUTH).text
+    history = body[body.index('class="history"'):]
+    # only the build step needs the L4 node, plus 10 minutes before the idle node is removed
+    expected = portal.billing.run_cost(600, gpu_tail=True)
+    assert f"≈ ${expected:.2f}" in history and "Chi phí" in history
+
+
+def test_queued_or_failed_before_the_gpu_costs_nothing(client):
+    client.state["runs"] = [{**DONE_RUN, "id": 11, "status": "queued", "conclusion": None},
+                            {**DONE_RUN, "id": 12, "conclusion": "failure"}]
+    client.state["steps"] = [{"name": "Configure AWS credentials", "status": "completed", "conclusion": "failure",
+                              "started_at": "2026-11-20T03:40:05Z", "completed_at": "2026-11-20T03:40:30Z"},
+                             {"name": "Build TensorRT Engine and Serving image", "status": "completed",
+                              "conclusion": "skipped", "started_at": None, "completed_at": None}]
+    history = client.get("/", headers=AUTH).text.split('class="history"')[1]
+    assert "≈ $" not in history
+
+
+def test_benchmark_cost_counts_the_load_generator_during_the_measurement():
+    d = {"workflow": "benchmark", "status": "completed", "updated": "2026-11-20T04:30:00Z", "steps": [
+        {"name": "Release the Model version", "status": "completed", "conclusion": "success",
+         "started_at": "2026-11-20T03:40:00Z", "completed_at": "2026-11-20T03:41:00Z"},
+        {"name": "Serve it", "status": "completed", "conclusion": "success",
+         "started_at": "2026-11-20T03:41:00Z", "completed_at": "2026-11-20T03:50:00Z"},
+        {"name": "Benchmark (Smoke test + Perf Analyzer)", "status": "completed", "conclusion": "success",
+         "started_at": "2026-11-20T03:50:00Z", "completed_at": "2026-11-20T04:20:00Z"},
+        {"name": "Free the GPU", "status": "completed", "conclusion": "success",
+         "started_at": "2026-11-20T04:20:00Z", "completed_at": "2026-11-20T04:21:00Z"}]}
+    assert portal.run_estimate(d) == pytest.approx(portal.billing.run_cost(41 * 60, 30 * 60, True, True))
+
+
+def test_cluster_volumes_add_up_quantities(monkeypatch):
+    portal._hw_cache.clear()
+    pvs = {"items": [{"spec": {"capacity": {"storage": s}}} for s in ("20Gi", "10Gi", "512Mi", "1T", "junk")]}
+    monkeypatch.setattr(portal, "k8s", lambda path: (200, pvs) if path == "/api/v1/persistentvolumes" else (404, None))
+    assert portal.cluster_volumes() == pytest.approx(30.5 + 1e12 / 2**30)
+
+
+MOBILENET = {"name": "mobilenetv2-cifar10", "version": "1", "creation_timestamp": 1795170000000, "status": "READY",
+             "tags": [{"key": "model_version_id", "value": "mobilenetv2-baseline-fp32-v1"},
+                      {"key": "source.arch", "value": "mobilenetv2"}, {"key": "dataset.name", "value": "CIFAR-10"},
+                      {"key": "variant", "value": "baseline"}, {"key": "target_precision", "value": "FP32"},
+                      {"key": "offline_top1_accuracy", "value": "0.9312"}]}
+
+
+def two_models(client):
+    client.state["versions"] = {"model_versions": VERSIONS["model_versions"] + [MOBILENET]}
+    client.state["empty"] = ["vit-tiny-cifar10"]  # registered, no version yet
+
+
+def test_several_models_are_listed_and_the_served_one_is_shown_first(client):
+    two_models(client)
+    body = client.get("/", headers=AUTH).text
+    models = body[body.index('class="models"'):body.index('id="versions"')]
+    assert models.index("mobilenetv2-cifar10") < models.index("resnet18-cifar10") < models.index("vit-tiny-cifar10")
+    assert "MobileNetV2 · CIFAR-10" in models and "93.12" in models
+    assert "<tr class=cur>" in models and models.count("aria-current=true") == 1
+    # Triton serves resnet18 v1: that model is selected, its row says so, the switcher lists all three
+    assert "<title>resnet18-cifar10 · Apollo Model Portal</title>" in body
+    assert '<details class="msw">' in body and body.count('href="?m=') >= 6
+    assert "Đang phục vụ · v1</span>" in models
+    versions = body[body.index('id="versions"'):]
+    assert "resnet18-baseline-fp16-v1" in versions and "mobilenetv2-baseline-fp32-v1" not in versions
+    assert 'name="model" value="resnet18-cifar10"' in versions
+
+
+def test_switching_model_with_the_query_string(client):
+    two_models(client)
+    body = client.get("/?m=mobilenetv2-cifar10", headers=AUTH).text
+    versions = body[body.index('id="versions"'):]
+    assert "mobilenetv2-baseline-fp32-v1" in versions and "resnet18-baseline-fp16-v1" not in versions
+    assert 'name="model" value="mobilenetv2-cifar10"' in versions and "Release mobilenetv2-cifar10 v1" in versions
+    assert "#/models/mobilenetv2-cifar10" in body and "MobileNetV2" in body[:body.index('class="summary"')]
+    # the summary still shows what Triton serves, whichever model is selected
+    assert 'href="?m=resnet18-cifar10#mv-1"' in body
+    # an empty model shows how to register; an unknown one falls back to the served model
+    empty = client.get("/?m=vit-tiny-cifar10", headers=AUTH).text
+    assert "--name vit-tiny-cifar10" in empty
+    unknown = client.get("/?m=nope", headers=AUTH).text
+    assert "<title>resnet18-cifar10 · Apollo Model Portal</title>" in unknown
+
+
+def test_actions_carry_the_model(client):
+    two_models(client)
+    r = client.post("/actions/benchmark", data={"version": "1", "model": "mobilenetv2-cifar10"}, headers=SAME_ORIGIN,
+                    follow_redirects=False)
+    assert r.status_code == 303 and "m=mobilenetv2-cifar10" in r.headers["location"]
+    assert client.calls["dispatch"][0][1]["inputs"]["model_name"] == "mobilenetv2-cifar10"
+    page = client.post("/actions/release", data={"version": "1", "model": "mobilenetv2-cifar10"}, headers=SAME_ORIGIN)
+    assert "Đã gửi Release mobilenetv2-cifar10 v1" in page.text
+    # v2 exists for resnet18 only; a name the workflow would refuse never reaches MLflow or GitHub
+    assert client.post("/actions/release", data={"version": "2", "model": "mobilenetv2-cifar10"},
+                       headers=SAME_ORIGIN).status_code == 404
+    assert client.post("/actions/release", data={"version": "1", "model": "x' OR name LIKE '%"},
+                       headers=SAME_ORIGIN).status_code == 404
+    assert len(client.calls["dispatch"]) == 2
+
+
+def test_running_job_of_another_model_does_not_block(client):
+    two_models(client)
+    client.state["runs"] = [{**DONE_RUN, "id": 9, "status": "in_progress", "conclusion": None,
+                             "display_title": "benchmark mobilenetv2-cifar10 v1 (portal:hoang)"}]
+    body = client.get("/", headers=AUTH).text
+    assert '<span class="rmodel mono">mobilenetv2-cifar10</span>' in body
+    models = body[body.index('class="models"'):body.index('id="versions"')]
+    row = models[models.index("mobilenetv2-cifar10"):models.index("resnet18-cifar10")]
+    assert "Đang chạy" in row
+    r = client.post("/actions/benchmark", data={"version": "1", "model": "resnet18-cifar10"}, headers=SAME_ORIGIN,
+                    follow_redirects=False)
+    assert "e=dup" not in r.headers["location"] and len(client.calls["dispatch"]) == 1
+    r = client.post("/actions/benchmark", data={"version": "1", "model": "mobilenetv2-cifar10"}, headers=SAME_ORIGIN,
+                    follow_redirects=False)
+    assert "e=dup" in r.headers["location"] and len(client.calls["dispatch"]) == 1
+
+
+def test_finished_runs_steps_are_fetched_once(client, monkeypatch):
+    jobs = []
+    real_get = portal.httpx.get
+
+    def counting_get(url, **kw):
+        if url.endswith("/jobs"):
+            jobs.append(url)
+        return real_get(url, **kw)
+    monkeypatch.setattr(portal.httpx, "get", counting_get)
+    client.state["runs"] = [{**DONE_RUN, "id": 20 + i} for i in range(3)]  # finished, no steps returned
+    for _ in range(2):
+        portal._runs_cache.clear()
+        client.get("/", headers=AUTH)
+    assert len(jobs) == 3  # cached for a finished run even when GitHub lists no steps
+    client.state["runs"] = [{**DONE_RUN, "id": 20, "run_attempt": 2, "status": "in_progress", "conclusion": None}]
+    portal._runs_cache.clear()
+    client.get("/", headers=AUTH)
+    assert len(jobs) == 4  # a re-run is a new attempt: its steps are fetched again
+
+
+def test_benchmark_is_refused_for_a_model_that_is_not_cifar10(client):
+    other = {"name": "vit-tiny-imagenet", "version": "1", "creation_timestamp": 1795170000000, "status": "READY",
+             "tags": [{"key": "model_version_id", "value": "vit-tiny-baseline-fp32-v1"},
+                      {"key": "dataset.name", "value": "ImageNet-1k"}, {"key": "num_classes", "value": "1000"},
+                      {"key": "input.shape", "value": "[-1, 3, 224, 224]"}]}
+    client.state["versions"] = {"model_versions": VERSIONS["model_versions"] + [other]}
+    body = client.get("/?m=vit-tiny-imagenet", headers=AUTH).text
+    versions = body[body.index('id="versions"'):]
+    assert "Benchmark hiện chỉ đo được CIFAR-10" in versions and "tập test ImageNet-1k" in versions
+    bench = versions[versions.index('action="actions/benchmark"'):]
+    assert bench[:bench.index("</form>")].count(" disabled") == 1  # Benchmark off, Release still on
+    r = client.post("/actions/benchmark", data={"version": "1", "model": "vit-tiny-imagenet"}, headers=SAME_ORIGIN,
+                    follow_redirects=False)
+    assert "e=dataset" in r.headers["location"] and not client.calls["dispatch"]
+    assert portal.bench_mismatch({"num_classes": "10", "input.shape": "[-1, 3, 32, 32]", "dataset.name": "CIFAR-10"}) == ""
+    assert portal.bench_mismatch({}) == ""  # untagged: the contract's default (CIFAR-10)
+
+
+def test_a_model_version_id_used_by_two_models_is_flagged_and_refused(client):
+    copy = {**MOBILENET, "tags": [{"key": "model_version_id", "value": "resnet18-baseline-fp16-v1"}]}  # same ID as resnet v2
+    client.state["versions"] = {"model_versions": VERSIONS["model_versions"] + [copy]}
+    body = client.get("/?m=mobilenetv2-cifar10", headers=AUTH).text
+    versions = body[body.index('id="versions"'):]
+    assert "ID trùng" in versions and "trùng với resnet18-cifar10" in versions
+    r = client.post("/actions/release", data={"version": "1", "model": "mobilenetv2-cifar10"}, headers=SAME_ORIGIN,
+                    follow_redirects=False)
+    assert "e=clash" in r.headers["location"] and not client.calls["dispatch"]
+
+
+def test_serving_tag_shared_by_two_models_goes_to_the_last_released_one(client, monkeypatch):
+    copy = {**MOBILENET, "tags": [{"key": "model_version_id", "value": "resnet18-placeholder-fp32-v1"}]}
+    client.state["versions"] = {"model_versions": VERSIONS["model_versions"] + [copy]}
+    client.state["runs"] = [{**DONE_RUN, "display_title": "release mobilenetv2-cifar10 v1 (portal:hoang)"}]
+    body = client.get("/", headers=AUTH).text
+    assert "<title>mobilenetv2-cifar10 · Apollo Model Portal</title>" in body
+
+
+def test_registry_outage_keeps_the_requested_model(client):
+    client.state["versions_status"] = 500
+    body = client.get("/?m=mobilenetv2-cifar10&ok=release&v=2&t=" + str(int(time.time())), headers=AUTH).text
+    assert "<title>mobilenetv2-cifar10 · Apollo Model Portal</title>" in body
+    assert "Đã gửi Release mobilenetv2-cifar10 v2" in body
+
+
+def test_a_run_of_a_model_not_shown_names_its_model(client):
+    client.state["runs"] = [{**DONE_RUN, "id": 9, "status": "in_progress", "conclusion": None,
+                             "display_title": "benchmark mobilenetv2-cifar10 v2 (portal:hoang)"}]
+    body = client.get("/", headers=AUTH).text  # only resnet18-cifar10 is visible to this account
+    assert body.count('<span class="rmodel mono">mobilenetv2-cifar10</span>') >= 3  # summary, job, history
+    history = body[body.index('class="history"'):]
+    assert 'href="https://x/7" title="Mở log trên GitHub' in history  # no link to a model page it cannot show

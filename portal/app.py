@@ -9,6 +9,8 @@ state of its own:
 - "Serving now" = the Triton Deployment and its pods in namespace `serving`; the hardware panel reads
   the cluster's nodes (in-cluster ServiceAccount, read-only) and the GPU metrics that the DCGM exporter
   writes to Mimir (live values and the last 30 days).
+- Cost = billing.py: the month's AWS bill (Budgets, Cost Explorer; Pod Identity role, read-only) and an
+  hourly estimate from the running nodes and volumes at AWS's public prices.
 - Release / Benchmark = GitHub Actions workflow_dispatch (release.yml / benchmark.yml) with a
   fine-grained token (Actions: read and write on this repo only), mounted from Secret portal-github.
   Without that Secret the portal is read-only.
@@ -16,7 +18,8 @@ state of its own:
 The page is laid out like an operations console: little text, icons and tool logos (logos.py), details
 in tooltips. From the top: the stack, a summary strip (what Triton serves, its numbers, what is running),
 the deployment flow (each step opens its tool; live checklist while a workflow runs, and the page reloads
-itself), the hardware (GPU meters, node pools), progress against the five variant groups of the Charter,
+itself), the hardware (GPU meters, node pools), the cost (this month against the budget, cost per day, what the
+running nodes cost per hour), progress against the five variant groups of the Charter,
 one row per Model version with its benchmark numbers, the difference to the newest benchmarked baseline
 FP32 and the actions (placeholders last), charts drawn from the benchmark runs in MLflow (experiment
 "benchmark": Top-1 vs throughput, then throughput, p95 latency and GPU utilisation vs concurrency) and
@@ -29,13 +32,14 @@ import base64
 import hashlib
 import hmac
 import html
+import json
 import logging
 import math
 import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -46,6 +50,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+import billing
 from logos import LOGOS
 
 MLFLOW_URL = os.environ.get("MLFLOW_URL", "http://mlflow.mlflow.svc.cluster.local")
@@ -53,7 +58,7 @@ MLFLOW_PUBLIC_URL = os.environ.get("MLFLOW_PUBLIC_URL", "https://mlflow.3-39-32-
 GRAFANA_URL = os.environ.get("GRAFANA_URL", "https://grafana.3-39-32-158.sslip.io")
 ARGOCD_URL = os.environ.get("ARGOCD_URL", "https://argocd.3-39-32-158.sslip.io")
 MIMIR_URL = os.environ.get("MIMIR_URL", "http://mimir.monitoring.svc:9009/prometheus")
-REGISTERED_MODEL = os.environ.get("REGISTERED_MODEL", "resnet18-cifar10")
+REGISTERED_MODEL = os.environ.get("REGISTERED_MODEL", "resnet18-cifar10")  # shown first when Triton serves nothing known
 GITHUB_REPO = os.environ.get("GITHUB_REPO", "YouttyLe-DSAI/AIO-MLOPS-Apollo")
 GITHUB_TOKEN_FILE = Path(os.environ.get("GITHUB_TOKEN_FILE", "/var/run/secrets/portal-github/token"))
 TRITON_NAMESPACE = os.environ.get("TRITON_NAMESPACE", "serving")
@@ -71,6 +76,7 @@ PENDING_S = 90  # after a click, keep reloading until the run shows up on GitHub
 TIMEOUT = httpx.Timeout(8.0, connect=3.0)
 AUTH_TTL_S = 60
 TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")  # image tags (serving/fetch_model.py)
+MODEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")  # model names release.yml / benchmark.yml accept
 MLFLOW_DOWN = "MLflow tạm thời không phản hồi, thử lại sau ít phút"
 
 log = logging.getLogger("uvicorn.error")
@@ -79,11 +85,12 @@ security = HTTPBasic(realm="Apollo Model Portal (MLflow account)")
 _auth_cache: dict[str, float] = {}  # HMAC(user:password) -> expiry
 _AUTH_SALT = os.urandom(32)  # per process: the cache keys are useless outside this pod
 _runs_cache: dict[str, tuple[float, list, str | None]] = {}  # workflow -> (expiry, runs, error)
-_steps_cache: dict[int, tuple[float, list]] = {}
+_steps_cache: dict[tuple[int, int], tuple[float, list]] = {}  # (run id, attempt)
 _metrics_cache: dict[str, dict[str, float]] = {}  # benchmark run_id -> metrics (a finished run never changes)
 _metrics_failed: dict[str, float] = {}  # run_id -> retry after
 _hw_cache: dict[str, tuple[float, object]] = {}
 _pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="portal")
+_steps_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="steps")  # GitHub jobs API, one call per run
 
 
 # ------------------------------------------------------------------ auth and headers
@@ -136,17 +143,47 @@ async def friendly_errors(request: Request, exc: StarletteHTTPException):
 
 # ------------------------------------------------------------------ data sources: MLflow
 
-def model_versions(creds: HTTPBasicCredentials) -> list[dict]:
-    r = httpx.get(f"{MLFLOW_URL}/api/2.0/mlflow/model-versions/search",
-                  params={"filter": f"name='{REGISTERED_MODEL}'", "max_results": 200},
-                  auth=(creds.username, creds.password), timeout=TIMEOUT)
+def _mlflow(path: str, creds: HTTPBasicCredentials, params: dict) -> dict:
+    r = httpx.get(f"{MLFLOW_URL}/api/2.0/mlflow/{path}", params=params, auth=(creds.username, creds.password), timeout=TIMEOUT)
     r.raise_for_status()
-    out = []
-    for mv in r.json().get("model_versions", []):
-        tags = {t["key"]: t["value"] for t in mv.get("tags", [])}
-        out.append({"version": int(mv["version"]), "created": int(mv.get("creation_timestamp", 0)) // 1000,
-                    "status": mv.get("status", ""), "tags": tags})
-    return sorted(out, key=lambda m: m["version"], reverse=True)
+    return r.json()
+
+
+def _version(raw: dict, model: str = "") -> dict:
+    tags = {t["key"]: t["value"] for t in raw.get("tags", [])}
+    return {"model": raw.get("name") or model, "version": int(raw["version"]),
+            "created": int(raw.get("creation_timestamp", 0)) // 1000, "status": raw.get("status", ""), "tags": tags}
+
+
+def model_versions(creds: HTTPBasicCredentials, model: str) -> list[dict]:
+    """The versions of one registered model, newest first. `model` must match MODEL_RE (it goes into the filter)."""
+    d = _mlflow("model-versions/search", creds, {"filter": f"name='{model}'", "max_results": 200})
+    return sorted((_version(mv, model) for mv in d.get("model_versions", [])), key=lambda m: m["version"], reverse=True)
+
+
+def registry(creds: HTTPBasicCredentials) -> list[dict]:
+    """Every registered model the caller may read, with its versions (newest first); sorted by name."""
+    models: dict[str, dict] = {}
+
+    def pages(path: str, size: int):
+        token = None
+        for _ in range(20):
+            d = _mlflow(path, creds, {"max_results": size, **({"page_token": token} if token else {})})
+            yield d
+            token = d.get("next_page_token")
+            if not token:
+                return
+    for d in pages("registered-models/search", 100):
+        for m in d.get("registered_models", []):
+            models[m["name"]] = {"name": m["name"], "description": m.get("description") or "",
+                                 "updated": int(m.get("last_updated_timestamp", 0)) // 1000, "versions": []}
+    for d in pages("model-versions/search", 1000):
+        for raw in d.get("model_versions", []):
+            mv = _version(raw)
+            models.setdefault(mv["model"], {"name": mv["model"], "description": "", "updated": 0, "versions": []})["versions"].append(mv)
+    for m in models.values():
+        m["versions"].sort(key=lambda mv: mv["version"], reverse=True)
+    return sorted(models.values(), key=lambda m: m["name"].lower())
 
 
 def benchmark_metrics(run_id: str, creds: HTTPBasicCredentials) -> dict[str, float]:
@@ -235,6 +272,27 @@ def cluster_nodes() -> list[dict] | None:
                           "created": n["metadata"].get("creationTimestamp")})
     _hw_cache["nodes"] = (time.time() + 15, nodes)
     return nodes
+
+
+QUANTITY_RE = re.compile(r"^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|k|M|G|T)?$")
+QUANTITY_UNIT = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, None: 1}
+
+
+def cluster_volumes() -> float | None:
+    """Total size of the persistent volumes (EBS, billed per GiB) in GiB; None when not readable."""
+    cached = _hw_cache.get("volumes")
+    if cached and cached[0] > time.time():
+        return cached[1]
+    _, d = k8s("/api/v1/persistentvolumes")
+    total = None
+    if d is not None:
+        total = 0.0
+        for pv in d.get("items", []):
+            m = QUANTITY_RE.match(str(pv.get("spec", {}).get("capacity", {}).get("storage", "")))
+            if m:
+                total += float(m.group(1)) * QUANTITY_UNIT[m.group(2)] / 2**30
+    _hw_cache["volumes"] = (time.time() + 300, total)
+    return total
 
 
 # ------------------------------------------------------------------ data sources: GPU metrics (Mimir)
@@ -368,23 +426,35 @@ def recent_runs(workflow: str) -> tuple[list[dict], str | None]:
     return runs, error
 
 
-def run_steps(run_id: int) -> list[dict]:
-    """Steps (name, status, conclusion) of a running workflow, for the live checklist."""
-    cached = _steps_cache.get(run_id)
+def run_steps(run_id: int, finished: bool = False, attempt: int = 1) -> list[dict]:
+    """Steps (name, status, conclusion, started_at, completed_at) of a run's latest attempt: the live checklist
+    and the cost estimate.
+
+    Kept 8 s while the run is going; once it is finished, a day (its steps no longer change; a re-run is a new
+    attempt, so a new key), or 10 minutes after a failed call so a broken token does not cost 8 calls per page.
+    """
+    key = (run_id, attempt)
+    cached = _steps_cache.get(key)
     if cached and cached[0] > time.time():
         return cached[1]
     steps: list[dict] = []
+    ok = False
     try:
         r = httpx.get(f"https://api.github.com/repos/{GITHUB_REPO}/actions/runs/{run_id}/jobs",
                       headers=github_headers(), timeout=TIMEOUT)
-        if r.status_code == 200:
+        ok = r.status_code == 200
+        if ok:
             steps = [s for job in r.json().get("jobs", []) for s in job.get("steps", [])]
     except (httpx.HTTPError, ValueError):
-        pass
-    _steps_cache[run_id] = (time.time() + 8, steps)
+        ok = False
+    _steps_cache[key] = (time.time() + (8 if not finished else 86400 if ok else 600), steps)
+    if len(_steps_cache) > 200:  # forget the oldest runs
+        for k in sorted(_steps_cache, key=lambda k: _steps_cache[k][0])[:50]:
+            _steps_cache.pop(k, None)
     return steps
 
 
+HISTORY_N = 8  # runs in the history table
 TITLE_RE = re.compile(r"^(?P<wf>release|benchmark) (?P<model>\S+) v(?P<ver>\d+)(?: \((?P<by>[^)]*)\))?$")
 
 
@@ -393,7 +463,9 @@ def describe(workflow: str, r: dict) -> dict:
     title = r.get("display_title") or r.get("name") or workflow
     m = TITLE_RE.match(title)
     actor = (r.get("triggering_actor") or r.get("actor") or {}).get("login", "")
-    return {"id": r.get("id"), "workflow": m["wf"] if m else workflow, "title": title,
+    attempt = r.get("run_attempt")
+    return {"id": r.get("id"), "attempt": attempt if isinstance(attempt, int) and attempt > 0 else 1,
+            "workflow": m["wf"] if m else workflow, "title": title, "model": m["model"] if m else None,
             "version": int(m["ver"]) if m else None, "by": m["by"] if m and m["by"] else actor,
             "url": r.get("html_url", ""), "status": r.get("status", ""), "conclusion": r.get("conclusion") or "",
             "created": r.get("created_at"), "started": r.get("run_started_at") or r.get("created_at"),
@@ -413,9 +485,10 @@ def collect_runs() -> tuple[list[dict], str | None]:
                 seen.add(key)
                 runs.append(d)
     runs.sort(key=lambda d: d["created"] or "", reverse=True)
-    for d in runs:
-        if d["status"] in ACTIVE_STATUSES and d["id"]:
-            d["steps"] = run_steps(d["id"])
+    shown = [d for i, d in enumerate(runs) if d["id"] and (i < HISTORY_N or d["status"] in ACTIVE_STATUSES)]
+    for d, steps in zip(shown, _steps_pool.map(
+            lambda d: run_steps(d["id"], d["status"] not in ACTIVE_STATUSES, d["attempt"]), shown)):
+        d["steps"] = steps
     return runs, (errors[0] if errors else None)
 
 
@@ -566,6 +639,13 @@ ICONS = {
             'M6 17v2.5M18 17v2.5"/>'),
     "tensor": '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9Z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',
     "wave": '<path d="M2.5 12c2 0 2-6 4-6s2 12 4 12 2-12 4-12 2 12 4 12 1.5-6 3.5-6"/>',
+    "chev": '<path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>',
+    "layers": '<path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8 12 3.5Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5"/>',
+    "coin": ('<circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.4c-.4-1-1.5-1.6-2.8-1.6-1.6 0-2.8.8-2.8 2.1 0 2.9 5.8 1.6 5.8 4.4'
+             ' 0 1.3-1.3 2.1-3 2.1-1.4 0-2.6-.7-3-1.7M12 6v1.8M12 16.4V18"/>'),
+    "trend": '<path d="m3.5 17.5 6-6 4 4 7-7.5"/><path d="M15.5 8h5v5"/>',
+    "calendar": '<rect x="4" y="5.5" width="16" height="14" rx="1.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+    "wallet": '<path d="M4 7.5A1.5 1.5 0 0 1 5.5 6H18v3"/><rect x="4" y="9" width="16.5" height="10" rx="1.5"/><path d="M16.5 14h.01"/>',
     "server": ('<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/>'
                '<path d="M8 7.5h.01M8 16.5h.01"/>'),
 }
@@ -757,19 +837,28 @@ def current_stage(active: list[dict]) -> int:
     return max(stages) if stages else 0
 
 
-def flow_nodes() -> tuple[tuple[str, str, str, str], ...]:
+def mlflow_model_url(model: str, version: int | None = None) -> str:
+    return f"{MLFLOW_PUBLIC_URL}/#/models/{quote(model, safe='')}" + (f"/versions/{version}" if version is not None else "")
+
+
+def page_url(model: str, anchor: str = "") -> str:
+    """This page showing `model` (relative, so it also works behind a path prefix)."""
+    return "?" + urlencode({"m": model}) + (f"#{anchor}" if anchor else "")
+
+
+def flow_nodes(model: str) -> tuple[tuple[str, str, str, str], ...]:
     """The platform flow: label, tooltip, mark, where it lives (each step opens its tool)."""
     wf = f"https://github.com/{GITHUB_REPO}/actions/workflows"
-    return (("Đăng ký", "MLflow Model Registry", logo("mlflow", False), f"{MLFLOW_PUBLIC_URL}/#/models/{REGISTERED_MODEL}"),
+    return (("Đăng ký", "MLflow Model Registry", logo("mlflow", False), mlflow_model_url(model)),
             ("Release", "GitHub Actions: build TensorRT engine trên L4, đẩy image lên ECR", icon("rocket"), f"{wf}/release.yml"),
             ("Deploy", "Argo CD đồng bộ Triton từ GitOps", logo("argo", False), ARGOCD_URL),
             ("Benchmark", "GitHub Actions: smoke test + Perf Analyzer trên Triton", icon("gauge"), f"{wf}/benchmark.yml"),
             ("Theo dõi", "Dashboard GPU và Triton trên Grafana", logo("grafana", False), f"{GRAFANA_URL}/d/apollo-triton"))
 
 
-def pipeline(stage: int) -> str:
+def pipeline(stage: int, model: str) -> str:
     out = []
-    for i, (name, tip, mark, url) in enumerate(flow_nodes(), 1):
+    for i, (name, tip, mark, url) in enumerate(flow_nodes(model), 1):
         st = "now" if i == stage else ("done" if stage and i < stage else "")
         badge = '<span class="spin sm"></span>' if st == "now" else (icon("check") if st == "done" else "")
         word = vh(f" ({STEP_WORD[st]})") if st else ""
@@ -782,7 +871,7 @@ def pipeline(stage: int) -> str:
 # The five groups of variants the Charter (§3) asks for: name, logo, what it is, match(variant, precision).
 # Variant names follow CONTRIBUTING §5 (baseline, distillation, pruning, ptq-int8).
 PLAN = (
-    ("Baseline FP32", "onnx", "ResNet-18 train từ đầu, ONNX FP32", lambda v, p: v == "baseline" and p == "FP32"),
+    ("Baseline FP32", "onnx", "Model train từ đầu, ONNX FP32", lambda v, p: v == "baseline" and p == "FP32"),
     ("TensorRT FP16", "nvidia", "Baseline, engine build ở FP16", lambda v, p: v == "baseline" and p == "FP16"),
     ("PTQ INT8", "nvidia", "Post-training quantization INT8, calibration từ ảnh train",
      lambda v, p: p == "INT8" and (v == "baseline" or v.startswith(("ptq", "int8", "quant")))),
@@ -792,7 +881,13 @@ PLAN = (
 TILE_STATE = {"ok": "Đã benchmark", "reg": "Đã đăng ký, chưa benchmark", "todo": "Chưa có"}
 
 
-def plan_progress(versions: list[dict]) -> str:
+def plan_counts(versions: list[dict]) -> tuple[int, int]:
+    """(variant groups benchmarked, variant groups registered) out of the five in PLAN."""
+    hits = [[mv for mv in versions if match(variant_of(mv["tags"]), precision_of(mv["tags"]))] for *_, match in PLAN]
+    return sum(any(benchmarked(mv) for mv in h) for h in hits), sum(bool(h) for h in hits)
+
+
+def plan_progress(versions: list[dict], model: str) -> str:
     tiles, n_bench, n_reg = [], 0, 0
     for name, mark, desc, match in PLAN:
         hits = [mv for mv in versions if match(variant_of(mv["tags"]), precision_of(mv["tags"]))]
@@ -815,7 +910,7 @@ def plan_progress(versions: list[dict]) -> str:
                      f'<span class="pt-st" role="img" aria-label="{TILE_STATE[state]}">{badge}</span></div><b>{name}</b>'
                      f'<div class="pt-n">{nums}</div></li>')
     total = len(PLAN)
-    aside = f'<b>{n_bench}/{total}</b> đã benchmark · <b>{n_reg}/{total}</b> đã đăng ký'
+    aside = f'<code>{esc(model)}</code> · <b>{n_bench}/{total}</b> đã benchmark · <b>{n_reg}/{total}</b> đã đăng ký'
     return (f'<section>{heading("Tiến độ theo kế hoạch", aside, "plan")}'
             f'<ol class="plan-row" aria-labelledby="plan">{"".join(tiles)}</ol></section>')
 
@@ -854,23 +949,39 @@ def triton_state(serving: dict, pods: list[dict] | None) -> tuple[str, str, str]
     return "warn", "Đang khởi động", reason[1] if reason else "đang bật GPU (5–10 phút)"
 
 
-def serving_version(versions: list[dict], serving: dict) -> dict | None:
-    """The newest Model version whose model_version_id is the image tag Triton is pinned to."""
+def serving_version(versions: list[dict], serving: dict, runs: list[dict] | None = None) -> dict | None:
+    """The Model version whose model_version_id is the image tag Triton is pinned to. Should two versions share
+    the tag (another model reused it), the one the latest successful run released or benchmarked wins."""
     tag = serving.get("tag")
     if "error" in serving or not tag:
         return None
-    return next((mv for mv in versions if mvid_of(mv) == tag), None)
+    found = [mv for mv in versions if mvid_of(mv) == tag]
+    if len(found) > 1:
+        for d in runs or []:  # newest first
+            if d["status"] == "completed" and d["conclusion"] == "success":
+                hit = next((mv for mv in found if mv["model"] == d.get("model") and mv["version"] == d["version"]), None)
+                if hit:
+                    return hit
+    return found[0] if found else None
+
+
+def model_label(d: dict, selected: str, multi: bool) -> str:
+    """The run's model next to its name: always with several models, else only when it is not the one shown."""
+    m = d.get("model")
+    return f'<span class="rmodel mono">{esc(m)}</span>' if m and (multi or m != selected) else ""
 
 
 def summary(serving: dict, pods: list[dict] | None, versions: list[dict], active: list[dict], runs: list[dict],
-            gh_error: str | None, pending: bool) -> str:
-    """One row of facts at the top: what Triton serves, its numbers, and what is running."""
+            gh_error: str | None, pending: bool, cost: tuple[str, str, str, str], multi: bool = False,
+            selected: str = "") -> str:
+    """One row of facts at the top: what Triton serves, its numbers, what is running and what it costs."""
     state, label, sub = triton_state(serving, pods)
-    mv, tag = serving_version(versions, serving), serving.get("tag", "")
+    mv, tag = serving_version(versions, serving, runs), serving.get("tag", "")
     off = "error" not in serving and not serving.get("replicas", 0)
     if mv:
-        model = f'<a href="#mv-{mv["version"]}">v{mv["version"]}</a><span class="tags">{kind(mv)}</span>'
-        model_sub = f'<span class="mono" title="{esc(tag)}">{esc(tag)}</span>'
+        model = f'<a href="{esc(page_url(mv["model"], f"mv-{mv["version"]}"))}">v{mv["version"]}</a><span class="tags">{kind(mv)}</span>'
+        shown = mv["model"] if multi else tag
+        model_sub = f'<span class="mono" title="{esc(mv["model"])} · {esc(tag)}">{esc(shown)}</span>'
     else:
         model = "–"
         model_sub = (f'<span class="mono" title="{esc(tag)} · không có trong registry">{esc(tag)}</span>' if tag
@@ -880,7 +991,8 @@ def summary(serving: dict, pods: list[dict] | None, versions: list[dict], active
     perf_sub = (f'{thousands(t.get("benchmark.max_images_per_s"))} ảnh/s · p95 {fixed(t.get("benchmark.p95_ms_c1_b1"))} ms'
                 if mv and benchmarked(mv) else "chưa benchmark")
     if active:
-        act, act_sub = f'{sdot("run")}{len(active)} đang chạy', " · ".join(run_name(d) for d in active)
+        act = f'{sdot("run")}{len(active)} đang chạy'
+        act_sub = " · ".join(run_name(d) + model_label(d, selected, multi) for d in active)
     elif pending:
         act, act_sub = f'{sdot("run")}Đang gửi', "chờ GitHub Actions nhận"
     elif gh_error and not runs:
@@ -888,13 +1000,13 @@ def summary(serving: dict, pods: list[dict] | None, versions: list[dict], active
     else:
         act = "Không có"
         act_sub = (f'{run_badge(runs[0])}<a href="{esc(runs[0]["url"])}">{esc(run_title(runs[0]))}</a>'
-                   f'<span>{esc(ago(runs[0]["created"]))}</span>') if runs else "chưa chạy lần nào"
+                   f'{model_label(runs[0], selected, multi)}<span>{esc(ago(runs[0]["created"]))}</span>') if runs else "chưa chạy lần nào"
     if gh_error and (active or runs):
         act_sub += f'<span class="warn-i" title="{esc(gh_error)}">{icon("alert", "GitHub lỗi")}</span>'
     cells = ((logo("nvidia", False), "Triton", f"{sdot(state)}{label}", esc(sub)),
              (logo("mlflow", False), "Gắn với Triton" if off else "Model version", model, model_sub),
              (icon("target"), "Top-1 offline", perf, perf_sub),
-             (logo("githubactions", False), "Tác vụ", act, act_sub))
+             (logo("githubactions", False), "Tác vụ", act, act_sub), cost)
     return '<div class="summary">' + "".join(
         f'<div class="cell"><div class="k">{m}{k}</div><div class="v">{v}</div><div class="s">{s}</div></div>'
         for m, k, v, s in cells) + "</div>"
@@ -903,7 +1015,7 @@ def summary(serving: dict, pods: list[dict] | None, versions: list[dict], active
 CHECK_MARK = {"done": icon("check"), "now": '<span class="spin sm"></span>', "todo": "", "bad": icon("x"), "skip": icon("ban")}
 
 
-def job_block(d: dict) -> str:
+def job_block(d: dict, multi: bool = False, selected: str = "") -> str:
     items = checklist(d.get("steps", []))
     if items:
         lis = "".join(f'<li class="{s}" title="{esc(tip)}"{" aria-current=step" if s == "now" else ""}>'
@@ -914,14 +1026,15 @@ def job_block(d: dict) -> str:
         body = (f'<div class="queued" title="Release và Benchmark chạy lần lượt (FIFO): chờ tác vụ trước xong">'
                 f'{icon("clock")}Đang xếp hàng</div>')
     mark = '<span class="spin"></span>' if d["status"] == "in_progress" else icon("clock")
-    return (f'<div class="job"><div class="job-top">{mark}<b>{run_name(d)}</b>{who(d)}'
+    rmodel = model_label(d, selected, multi)
+    return (f'<div class="job"><div class="job-top">{mark}<b>{run_name(d)}</b>{rmodel}{who(d)}'
             f'<span class="job-sub" title="bắt đầu {esc(when(d["started"]))}">{icon("clock")}{esc(duration(d["started"]))}</span>'
             f'<a class="job-link" href="{esc(d["url"])}">{logo("github", False)}Log</a></div>{body}</div>')
 
 
-def flow_panel(active: list[dict], stage: int) -> str:
-    return (f'<section>{heading("Luồng triển khai", "", "flow")}<div class="panel">{pipeline(stage)}'
-            f'{"".join(job_block(d) for d in active)}</div></section>')
+def flow_panel(active: list[dict], stage: int, model: str, multi: bool = False) -> str:
+    return (f'<section>{heading("Luồng triển khai", "", "flow")}<div class="panel">{pipeline(stage, model)}'
+            f'{"".join(job_block(d, multi, model) for d in active)}</div></section>')
 
 
 # NVIDIA's datasheet figures for the GPU this project uses (dense, without sparsity).
@@ -936,10 +1049,12 @@ def gb(v_bytes) -> str:
     return "–" if x is None else f"{x / 1e9:.1f}"
 
 
-def meter(ic: str, label: str, value: str, unit: str, frac: float | None, tip: str, hot: bool = False) -> str:
+def meter(ic: str, label: str, value: str, unit: str, frac: float | None, tip: str, hot: bool | str = False) -> str:
+    """hot: True (amber bar: high) or "bad" (red value and bar: over the limit)."""
+    level = "bad" if hot == "bad" else "hot" if hot else ""
     bar = ("" if frac is None else
-           f'<div class="mbar{" hot" if hot else ""}"><span style="width:{max(0.0, min(1.0, frac)) * 100:.0f}%"></span></div>')
-    return (f'<div class="meter" title="{esc(tip)}"><div class="k">{icon(ic)}{label}</div>'
+           f'<div class="mbar{" " + level if level else ""}"><span style="width:{max(0.0, min(1.0, frac)) * 100:.0f}%"></span></div>')
+    return (f'<div class="meter{" bad" if level == "bad" else ""}" title="{esc(tip)}"><div class="k">{icon(ic)}{label}</div>'
             f'<div class="v">{value}<small>{unit}</small></div>{bar}</div>')
 
 
@@ -1042,6 +1157,235 @@ def hardware_section(gpu: dict, nodes: list[dict] | None, poll: bool) -> str:
     return f'<section>{heading("Phần cứng", aside, "hw")}<div class="hw" id="hw-body"{attr}>{hardware(gpu, nodes)}</div></section>'
 
 
+# ------------------------------------------------------------------ cost
+
+COST_GROUPS = (  # billing.GROUPS: key, label, colour, what it covers
+    ("ec2", "EC2", "var(--c1)", "Máy EC2: node hệ thống (spot), GPU L4, load gen"),
+    ("eks", "EKS", "var(--c3)", "Control plane EKS: $0.10/giờ"),
+    ("disk", "EC2 khác", "var(--c5)", "EC2 - Other: ổ EBS của node và PVC, snapshot, truyền dữ liệu giữa AZ"),
+    ("net", "Mạng", "var(--c4)", "Load balancer và địa chỉ IPv4 công khai"),
+    ("other", "Khác", "var(--c0)", "S3 (artifact MLflow), ECR (image), CloudWatch, …"),
+)
+PRICE_TIP = (f"Giá công khai AWS Seoul (12/2026): g6.xlarge {billing.ON_DEMAND_HOUR['g6.xlarge']:.4f} $/giờ, "
+             f"c6i.2xlarge {billing.ON_DEMAND_HOUR['c6i.2xlarge']:.3f} $/giờ, m5.large spot ~{billing.SPOT_HOUR['m5.large']:.3f} $/giờ, "
+             f"EKS {billing.EKS_HOUR:.2f} $/giờ, NLB {billing.NLB_HOUR:.4f} $/giờ, IPv4 {billing.IPV4_HOUR:.3f} $/giờ, "
+             f"gp3 {billing.GP3_GB_MONTH:.4f} $/GB-tháng. Giá spot thay đổi theo giờ.")
+NO_BILLING_TIP = ("Portal cần quyền đọc AWS Budgets và Cost Explorer: Pod Identity cho ServiceAccount portal/portal "
+                  "(Terraform foundation, pod_identity_portal), rồi khởi động lại Portal")
+
+
+def usd(v, digits: int = 2) -> str:
+    x = num(v)
+    if x is None:
+        return "–"
+    if round(x, digits) == 0:
+        x = 0.0  # never "-$0.00"
+    return f"−${-x:,.{digits}f}" if x < 0 else f"${x:,.{digits}f}"
+
+
+def usd_h(v) -> str:
+    """A cost per hour: cents need a third digit."""
+    x = num(v)
+    return "–" if x is None else f"${x:.3f}" if x < 0.1 else f"${x:,.2f}"
+
+
+def cost_bars(days: dict, end: date, w: int, h: int, cls: str, every: int) -> str:
+    """Stacked bars: cost per day and service group over the 30 days before `end` (Cost Explorer)."""
+    span = [end - timedelta(days=30 - i) for i in range(30)]
+    totals = [sum(days.get(d, {}).values()) for d in span]  # net: credits and refunds are negative
+    stacked = [sum(max(0.0, v) for v in days.get(d, {}).values()) for d in span]
+    if max(stacked) < 0.005:
+        return ""
+    left, right, top, bottom = 46, 6, 14, 24
+    ymax = nice_ceil(max(stacked) * 1.1)
+    slot = (w - left - right) / len(span)
+    bw = max(2.0, slot * 0.7)
+
+    def y(v: float) -> float:
+        return top + (1 - v / ymax) * (h - top - bottom)
+
+    parts = []
+    for i in range(3):
+        val = ymax * i / 2
+        parts.append(f'<line class="gl{" base" if i == 0 else ""}" x1="{left}" x2="{w - right}" y1="{y(val):.1f}" y2="{y(val):.1f}"/>'
+                     f'<text class="yl" x="{left - 7}" y="{y(val) + 4:.1f}">'
+                     f'{esc(usd(val, 0 if ymax >= 4 and float(val).is_integer() else 2 if ymax < 4 else 1))}</text>')
+    for i, d in enumerate(span):
+        x0, groups, acc, rects = left + i * slot, days.get(d, {}), 0.0, []
+        for k, _, color, _ in COST_GROUPS:
+            v = groups.get(k, 0.0)
+            if v > 0:
+                hgt = max(0.6, y(acc) - y(acc + v))
+                rects.append(f'<rect{" class=sep" if hgt > 2.5 else ""} x="{x0 + (slot - bw) / 2:.1f}" y="{y(acc + v):.1f}" '
+                             f'width="{bw:.1f}" height="{hgt:.1f}" style="fill:{color}"/>')
+                acc += v
+        tip = f"{d:%d/%m}: {usd(totals[i])}" + "".join(f" · {label} {usd(groups[k])}" for k, label, _, _ in COST_GROUPS
+                                                      if abs(groups.get(k, 0)) >= 0.005)
+        parts.append(f'<g class="bar"><title>{esc(tip)}</title><rect class="hit" x="{x0:.1f}" y="{top}" width="{slot:.1f}" '
+                     f'height="{h - top - bottom}"/>{"".join(rects)}</g>')
+        if d.day == 1 and i:
+            at_end = x0 > left + (w - left - right) * 0.8  # keep the label inside: left of the line near the right edge
+            parts.append(f'<line class="mb" x1="{x0:.1f}" x2="{x0:.1f}" y1="{top - 10}" y2="{h - bottom}"/>'
+                         f'<text class="ml" x="{x0 - 4 if at_end else x0 + 4:.1f}" y="{top - 2}"'
+                         f'{" style=text-anchor:end" if at_end else ""}>tháng {d.month}</text>')
+        if (len(span) - 1 - i) % every == 0:
+            last = i == len(span) - 1
+            parts.append(f'<text class="xl" x="{w - right if last else x0 + slot / 2:.1f}" y="{h - 6}"'
+                         f'{" style=text-anchor:end" if last else ""}>{d:%d/%m}</text>')
+    peak = max(range(len(span)), key=lambda i: totals[i])
+    said = f"tổng {usd(sum(totals))}, cao nhất {usd(totals[peak])} ngày {span[peak]:%d/%m}"
+    return (f'<svg class="{cls}" viewBox="0 0 {w} {h}" role="img" aria-label="Chi phí mỗi ngày, 30 ngày qua: {esc(said)}">'
+            f'{"".join(parts)}</svg>')
+
+
+def month_numbers(b: dict, today: date) -> dict:
+    """This month and last month from the bill: Budgets for the month so far and the forecast, Cost Explorer per day."""
+    budget, days = b.get("budget") or {}, b.get("days") or {}
+    if budget.get("month") != f"{today:%Y-%m}":  # read last month (cache, or AWS not refreshed yet): not this month's
+        budget = {"limit": budget.get("limit")}
+    prev = today.replace(day=1) - timedelta(days=1)
+    this = [v for d, v in days.items() if (d.year, d.month) == (today.year, today.month)]
+    groups = {k: sum(v.get(k, 0.0) for v in this) for k, *_ in COST_GROUPS}
+    actual, source = budget.get("actual"), "budgets"
+    if actual is None and this:
+        actual, source = sum(groups.values()), "ce"  # Cost Explorer: up to yesterday
+    last = [v for d, v in days.items() if (d.year, d.month) == (prev.year, prev.month)]
+    span = {today - timedelta(days=i) for i in range(1, 31)}
+    seen = {k for d, v in days.items() if d in span for k, x in v.items() if x > 0}
+    return {"actual": actual, "source": source, "forecast": budget.get("forecast"), "limit": budget.get("limit"),
+            "groups": groups, "seen": seen, "last": sum(sum(v.values()) for v in last) if last else None, "prev": prev,
+            "read": budget.get("read")}
+
+
+def budget_state(m: dict) -> tuple[str, str] | None:
+    actual, forecast, limit = m["actual"], m["forecast"], m["limit"]
+    if not limit or actual is None:
+        return None
+    if actual > limit:
+        return "bad", "Vượt ngân sách"
+    if forecast is not None and forecast > limit:
+        return "warn", "Dự báo vượt ngân sách"
+    return "ok", "Trong ngân sách"
+
+
+def cost_month(b: dict, today: date) -> str:
+    """This month against the budget, last month, and the cost per day (the AWS bill)."""
+    m = month_numbers(b, today)
+    title = f'<b>Tháng {today.month}/{today.year}</b>'
+    if m["actual"] is None and not b.get("days"):
+        why = b.get("error") or "AWS chưa có số liệu"
+        return (f'<div class="panel bill"><div class="hw-head">{icon("calendar")}{title}</div>'
+                f'<p class="hw-none muted">{icon("alert")}Không đọc được chi phí AWS: {esc(why)}.</p></div>')
+    state = budget_state(m)
+    pill = f'<span class="pill {state[0]}">{sdot(state[0])}{state[1]}</span>' if state else ""
+    stale = (f'<span class="warn-i" title="{esc(b["error"])} · số liệu dưới là lần đọc trước">{icon("alert", "Số liệu cũ")}</span>'
+             if b.get("stale") else
+             f'<span class="warn-i" title="{esc(b["error"])} · một phần số liệu không đọc được">{icon("alert", "Thiếu số liệu")}</span>'
+             if b.get("error") else "")
+    actual, forecast, limit = m["actual"], m["forecast"], m["limit"]
+    left = None if limit is None or actual is None else limit - actual
+    meters = "".join((
+        meter("coin", "Đã dùng", usd(actual), f"/ {usd(limit, 0)}" if limit else "",
+              actual / limit if limit and actual is not None else None,
+              "Chi phí AWS ở Seoul từ đầu tháng " + ("(AWS Budgets)" if m["source"] == "budgets" else
+                                                       "tới hết hôm qua (Cost Explorer; AWS Budgets chưa có số)"),
+              hot="bad" if limit and actual is not None and actual > limit else False),
+        meter("trend", "Dự báo", usd(forecast), "cả tháng", forecast / limit if limit and forecast is not None else None,
+              "AWS dự báo chi phí cả tháng theo mức dùng hiện tại", hot=bool(limit and forecast is not None and forecast > limit)),
+        (meter("wallet", "Vượt", usd(-left), f"{-left / limit * 100:.0f} %", None,
+               f"Đã vượt ngân sách {usd(limit, 0)}/tháng (AWS Budgets)", hot="bad") if limit and left is not None and left < 0 else
+         meter("wallet", "Còn lại", usd(left), f"{left / limit * 100:.0f} %" if limit and left is not None else "", None,
+               f"Ngân sách {usd(limit, 0)}/tháng (AWS Budgets), email cảnh báo khi vượt ngưỡng")),
+        meter("calendar", f"Tháng {m['prev'].month}", usd(m["last"]), "", None, "Tổng chi phí tháng trước (Cost Explorer)"),
+    ))
+    days, end = b.get("days") or {}, today
+    chart = ""
+    if days:
+        bars = cost_bars(days, end, 760, 170, "only-wide", 7) + cost_bars(days, end, 420, 230, "only-narrow", 10)
+        legend = "".join(f'<span title="{esc(tip)}"><i class="sq" style="--c:{color}"></i>{label}'
+                         f'{f" <b>{usd(m['groups'][k])}</b>" if abs(m["groups"].get(k, 0)) >= 0.005 else ""}</span>'
+                         for k, label, color, tip in COST_GROUPS if k in m["seen"] or abs(m["groups"].get(k, 0)) >= 0.005)
+        legend = f'<span class="lk">Từ đầu tháng</span>{legend}' if "<b>" in legend else legend
+        if bars:
+            chart = (f'<div class="cbars"><div class="mcap" title="Cost Explorer, chi phí theo ngày (UTC); hôm nay chưa có">'
+                     f'{icon("calendar")}30 ngày qua</div>{bars}<div class="legend" title="Màu theo dịch vụ; số: từ đầu tháng">{legend}</div></div>')
+    read = f' · đọc {esc(ago(m["read"]))}' if m["read"] else ""
+    foot = [f'<span title="AWS cập nhật số liệu tối đa 3 lần mỗi ngày (Budgets) và mỗi ngày một lần (Cost Explorer); Portal đọc lại '
+            f'mỗi giờ và mỗi 6 giờ (Cost Explorer: $0.01 một lần gọi)">{icon("clock")}Budgets · Cost Explorer{read}</span>',
+            f'<a href="https://console.aws.amazon.com/costmanagement/home#/cost-explorer" title="AWS Billing and Cost Management">'
+            f'{icon("cloud")}AWS Billing{icon("ext")}</a>']
+    return (f'<div class="panel bill"><div class="hw-head">{icon("calendar")}{title}{pill}{stale}</div>'
+            f'<div class="meters k4">{meters}</div>{chart}<div class="hw-foot">{"".join(foot)}</div></div>')
+
+
+def cost_now(rate: dict | None, nodes: list[dict] | None, gpu_hours: float | None, billed: bool = True) -> str:
+    """What the running nodes, volumes and the fixed parts cost per hour (estimate at public prices)."""
+    nobill = ("" if billed else f'<span class="muted nobill" title="{esc(NO_BILLING_TIP)}">{icon("lock")}Chưa nối hoá đơn AWS</span>')
+    head = (f'<div class="hw-head">{icon("bolt")}<b>Lúc này</b>'
+            f'<span class="muted" title="{esc(PRICE_TIP)}">ước tính</span>{nobill}</div>')
+    if rate is None:
+        return f'<div class="panel now" id="rate">{head}<p class="hw-none muted">Chưa đọc được danh sách node.</p></div>'
+    rows = []
+    for role, name, tip in NODE_POOLS:
+        mine = [n for n in nodes or [] if n["role"] == role]
+        cost = rate["pools"].get(role, 0.0)
+        mark = {"gpu": logo("nvidia", False), "loadgen": icon("gauge"), "system": logo("kubernetes", False)}[role]
+        detail = f"{len(mine)} node" if mine else "tắt"
+        hot = " hot" if role in ("gpu", "loadgen") and mine else ""
+        value = usd_h(cost) if mine else "–"
+        if role in rate.get("unpriced", ()):
+            value = (f'{usd_h(cost)}+?' if cost else "?") + f'<span class="warn-i" title="Thiếu giá cho loại máy của pool này">{icon("alert")}</span>'
+        rows.append(f'<li class="{hot.strip()}" title="{esc(tip)}">{mark}<span class="pn">{name}<small>{detail}</small></span>'
+                    f'<b class="mono">{value}</b></li>')
+    base = rate["base"]
+    gb = rate.get("volumes_gb")
+    base_tip = (f"EKS control plane {usd_h(base['eks'])}/giờ · load balancer + IP {usd_h(base['nlb'])}/giờ · "
+                + (f"PVC {gb:.0f} GiB {usd_h(base['storage'])}/giờ" if gb is not None else "PVC: chưa đọc được"))
+    rows.append(f'<li title="{esc(base_tip)}">{icon("cloud")}<span class="pn">Nền<small>EKS · LB · ổ&nbsp;đĩa</small></span>'
+                f'<b class="mono">{usd_h(sum(base.values()))}</b></li>')
+    unknown = (f'<span class="warn-i" title="Chưa có giá cho {esc(", ".join(rate["unknown"]))}: không tính vào tổng">'
+               f'{icon("alert", "Thiếu giá")}</span>') if rate["unknown"] else ""
+    total = rate["total"]
+    always = total - rate["pools"].get("gpu", 0.0) - rate["pools"].get("loadgen", 0.0)  # GPU and load gen switch off by themselves
+    proj = (f'<span class="muted" title="Phần luôn chạy (node hệ thống + nền) nhân ra ngày, tháng; GPU và load gen tự tắt nên không tính">'
+            f'{"luôn chạy " if always < total - 0.0005 else ""}≈ {usd(always * 24, 0)}/ngày · {usd(always * billing.HOURS_PER_MONTH, 0)}/tháng</span>')
+    big = f'<div class="burn" title="{esc(PRICE_TIP)}"><b>{usd_h(total)}</b><small>/giờ</small>{unknown}{proj}</div>'
+    foot = ""
+    if gpu_hours:
+        gpu_rate = billing.node_hour({"type": billing.GPU_TYPE, "role": "gpu"}) or 0.0
+        foot = (f'<div class="hw-foot"><span title="Giờ GPU đo bằng DCGM (Mimir) × giá on-demand g6.xlarge">{logo("nvidia", False)}'
+                f'GPU 30 ngày: {gpu_hours:.1f} giờ ≈ {usd(gpu_hours * gpu_rate)}</span></div>')
+    return f'<div class="panel now" id="rate">{head}{big}<ul class="rate">{"".join(rows)}</ul>{foot}</div>'
+
+
+def cost_section(b: dict, nodes: list[dict] | None, volumes: float | None, gpu: dict, today: date) -> str:
+    aside = (f'<span title="Toàn bộ chi phí AWS ở ap-northeast-2 (chỉ Apollo chạy ở Seoul), USD, chưa gồm thuế">'
+             f'{icon("cloud")}AWS Seoul · USD</span>')
+    hours, rate = (gpu.get("history") or {}).get("hours"), billing.hourly(nodes, volumes)
+    if not b.get("connected"):  # no AWS bill yet: the estimate alone, across the page
+        return (f'<section>{heading("Chi phí", aside, "cost")}<div class="cost solo">'
+                f'{cost_now(rate, nodes, hours, billed=False)}</div></section>')
+    return (f'<section>{heading("Chi phí", aside, "cost")}<div class="cost">{cost_month(b, today)}'
+            f'{cost_now(rate, nodes, hours)}</div></section>')
+
+
+def cost_cell(b: dict, rate: dict | None, today: date) -> tuple[str, str, str, str]:
+    """The summary strip's cost cell: the month so far against the budget, or the hourly estimate."""
+    now = f'≈ {usd_h(rate["total"])}/giờ lúc này' if rate else ""
+    m = month_numbers(b, today) if b.get("connected") else None
+    if m and m["actual"] is not None:
+        state = budget_state(m)
+        warn = (f'<span class="{"bad-i" if state[0] == "bad" else "warn-i"}" title="{state[1]}">{icon("alert", state[1])}</span>'
+                if state and state[0] != "ok" else "")
+        limit = f'<small>/ {usd(m["limit"], 0)}</small>' if m["limit"] else ""
+        if b.get("stale") and not warn:
+            warn = f'<span class="warn-i" title="{esc(b["error"])} · số liệu là lần đọc trước">{icon("alert", "Số liệu cũ")}</span>'
+        return icon("coin"), f"Chi phí tháng {today.month}", f'<a href="#cost">{usd(m["actual"])}</a>{limit}{warn}', now
+    if rate:
+        return icon("coin"), "Chi phí", f'<a href="#cost">≈ {usd_h(rate["total"])}</a><small>/giờ</small>', "ước tính lúc này"
+    return icon("coin"), "Chi phí", "–", "chưa đọc được"
+
+
 # ------------------------------------------------------------------ model versions
 
 def baseline_ref(versions: list[dict]) -> dict | None:
@@ -1050,12 +1394,12 @@ def baseline_ref(versions: list[dict]) -> dict | None:
                  and benchmarked(mv)), None)
 
 
-def last_finished(runs: list[dict]) -> dict[int, dict]:
-    """The most recent finished run of each version."""
-    out: dict[int, dict] = {}
+def last_finished(runs: list[dict]) -> dict[tuple[str, int], dict]:
+    """The most recent finished run of each (model, version)."""
+    out: dict[tuple[str, int], dict] = {}
     for d in runs:  # newest first
-        if d["version"] is not None and d["status"] not in ACTIVE_STATUSES:
-            out.setdefault(d["version"], d)
+        if d["version"] is not None and d.get("model") and d["status"] not in ACTIVE_STATUSES:
+            out.setdefault((d["model"], d["version"]), d)
     return out
 
 
@@ -1065,7 +1409,7 @@ EPOCH = datetime.min.replace(tzinfo=UTC)
 def version_row(mv: dict, ctx: dict) -> str:
     t, v = mv["tags"], mv["version"]
     mvid, ph = mvid_of(mv), is_placeholder(mv)
-    busy, base = ctx["busy"].get(v), ctx["base"]
+    busy, base = ctx["busy"].get((mv["model"], v)), ctx["base"]
     pinned = ctx["serving_mv"] is mv
     pills = []
     if busy:
@@ -1076,7 +1420,10 @@ def version_row(mv: dict, ctx: dict) -> str:
         state, label, _ = ctx["triton"]
         label = "Triton tắt" if state == "off" else label
         pills.append(f'<span class="pill {state}" title="Triton đang gắn với version này">{sdot(state)}{esc(label)}</span>')
-    last = ctx["last"].get(v)
+    clash = clashes(mv, ctx["owners"])
+    if clash:
+        pills.append(f'<span class="pill warn" title="{esc(clash_text(clash))}">{icon("alert")}ID trùng</span>')
+    last = ctx["last"].get((mv["model"], v))
     if last and last["conclusion"] not in ("success", "cancelled", "skipped") and (
             last["workflow"] == "release" or (parse_time(last["created"]) or EPOCH) > (parse_time(t.get("benchmark.at")) or EPOCH)):
         pills.append(f'<a class="pill bad" href="{esc(last["url"])}" title="{esc(run_title(last))} lỗi · {esc(when(last["created"]))}">'
@@ -1117,7 +1464,7 @@ def version_row(mv: dict, ctx: dict) -> str:
 
     attrs = f' id="mv-{v}" data-version="{v}"' + (' data-kind="placeholder"' if ph else "")
     return (f'<tr class="mv{" serving" if pinned else ""}{" ph" if ph else ""}"{attrs}>'
-            f'<td class="vcell"><a class="vnum" href="{esc(MLFLOW_PUBLIC_URL)}/#/models/{esc(REGISTERED_MODEL)}/versions/{v}" '
+            f'<td class="vcell"><a class="vnum" href="{esc(mlflow_model_url(mv["model"], v))}" '
             f'title="Mở v{v} trong MLflow">v{v}</a></td>'
             f'<td class="idcell"><div class="mono" title="đăng ký {esc(when(mv["created"]))}">{esc(mvid) or "–"}</div>'
             f'<div class="tags">{kind(mv)}{"".join(pills)}</div></td>'
@@ -1128,50 +1475,106 @@ def version_row(mv: dict, ctx: dict) -> str:
             f'<td data-l="Smoke test"><div>{check}</div></td><td class="act">{actions(mv, ctx)}</td></tr>')
 
 
+BENCH_WHY = "Benchmark hiện chỉ đo được CIFAR-10 (input 3×32×32, 10 lớp): cần sửa infra/benchmark/ cho dataset này"
+
+
+def bench_mismatch(tags: dict) -> str:
+    """Why benchmark.py cannot measure this version ('' when it can): it feeds CIFAR-10 test images (3×32×32) and
+    checks 10 logits. Versions without these tags are assumed to be CIFAR-10 (the contract's default)."""
+    n = (tags.get("num_classes") or "").strip()
+    if n and n != "10":
+        return BENCH_WHY
+    shape = (tags.get("input.shape") or "").strip()
+    if shape:
+        try:
+            dims = json.loads(shape)
+        except ValueError:
+            dims = None
+        if not isinstance(dims, list) or dims[1:] != [3, 32, 32]:
+            return BENCH_WHY
+    dataset = re.sub(r"[^a-z0-9]", "", (tags.get("dataset.name") or "").lower())
+    return BENCH_WHY if dataset and dataset != "cifar10" else ""
+
+
+def owners_of(versions: list[dict]) -> dict[str, set[str]]:
+    """model_version_id → the models that use it (it is also the image tag in the shared ECR repo)."""
+    out: dict[str, set[str]] = {}
+    for mv in versions:
+        if mvid_of(mv):
+            out.setdefault(mvid_of(mv), set()).add(mv["model"])
+    return out
+
+
+def clashes(mv: dict, owners: dict[str, set[str]]) -> list[str]:
+    """The other models whose versions use this version's model_version_id."""
+    return sorted(owners.get(mvid_of(mv), set()) - {mv["model"]}) if mvid_of(mv) else []
+
+
+def clash_text(others: list[str]) -> str:
+    return (f"model_version_id trùng với {', '.join(others)}: Release sẽ dùng nhầm engine của model đó "
+            "(tag image trên ECR dùng chung). Đăng ký lại với model_version_id khác")
+
+
 def actions(mv: dict, ctx: dict) -> str:
     """Release, Benchmark and the keep-GPU toggle; a row with a running job shows its log instead."""
-    t, v = mv["tags"], mv["version"]
-    busy = ctx["busy"].get(v)
+    t, v, model = mv["tags"], mv["version"], mv["model"]
+    busy = ctx["busy"].get((model, v))
     if busy:
         return (f'<div class="btns"><a class="btn" href="{esc(busy["url"])}" aria-label="Log {esc(run_title(busy))}">'
                 f'{logo("github", False)}<span>Log</span></a></div>')
-    if ctx["can_trigger"]:
-        dis, rel_tip, bench_tip = "", "Build engine TensorRT, gắn vào Triton", "Đo throughput, latency trên GPU L4"
-        keep_tip = "Giữ GPU chạy sau Benchmark để gọi thử (vẫn tính tiền)"
+    named = MODEL_RE.match(model) is not None
+    clash = clashes(mv, ctx["owners"])
+    if not ctx["can_trigger"]:
+        why = ctx["why_not"]
+    elif not named:
+        why = "Tên model chỉ được có chữ, số, . _ - (yêu cầu của workflow)"
+    elif clash:
+        why = clash_text(clash)
     else:
-        dis, rel_tip = " disabled", ctx["why_not"]
-        bench_tip = keep_tip = rel_tip
-    label = " · ".join(x for x in (f"v{v}", safe(precision_of(t)), safe(variant_of(t))) if x)
+        why = ""
+    no_bench = why or bench_mismatch(t)
+    rel_dis, bench_dis = (" disabled" if why else ""), (" disabled" if no_bench else "")
+    rel_tip = why or "Build engine TensorRT, gắn vào Triton"
+    bench_tip = no_bench or "Đo throughput, latency trên GPU L4"
+    keep_tip = no_bench or "Giữ GPU chạy sau Benchmark để gọi thử (vẫn tính tiền)"
+    who_ = f"{model} " if named and ctx["multi"] else ""
+    label = who_ + " · ".join(x for x in (f"v{v}", safe(precision_of(t)), safe(variant_of(t))) if x)
     serving_mv, state = ctx["serving_mv"], ctx["triton"][0]
-    switch = (f"\nTriton: v{serving_mv['version']} → v{v}" if serving_mv and serving_mv is not mv
-              else "" if serving_mv else f"\nTriton: → v{v}")
+
+    def name_of(x: dict) -> str:
+        return (f"{x['model']} v{x['version']}" if ctx["multi"] and MODEL_RE.match(x["model"]) else f"v{x['version']}")
+    switch = (f"\nTriton: {name_of(serving_mv)} → {name_of(mv)}" if serving_mv and serving_mv is not mv
+              else "" if serving_mv else f"\nTriton: → {name_of(mv)}")
     wait = "\nĐang có tác vụ chạy: yêu cầu này chờ tới lượt." if ctx["queue"] else ""
     release_q = (f"Release {label}?\n\nBuild TensorRT engine trên GPU L4 → ECR → gắn vào Triton (10–30 phút)."
                  + (switch if state != "off" else "\nTriton đang tắt: chỉ build và gắn tag, chưa bật GPU phục vụ.") + wait)
     bench_q = f"Benchmark {label}?\n\nBật GPU L4 → smoke test → Perf Analyzer 12 cấu hình (30–45 phút, ~$1 GPU).{switch}{wait}"
     return (f'<div class="btns">'
             f'<form method="post" action="actions/release" data-confirm="{esc(release_q)}"><input type="hidden" name="version" value="{v}">'
-            f'<button class="btn"{dis} title="{esc(rel_tip)}" aria-label="Release v{v}">{icon("rocket")}<span>Release</span></button></form>'
+            f'<input type="hidden" name="model" value="{esc(model)}">'
+            f'<button class="btn"{rel_dis} title="{esc(rel_tip)}" aria-label="Release v{v}">{icon("rocket")}<span>Release</span></button></form>'
             f'<form method="post" action="actions/benchmark" id="bench-{v}" data-confirm="{esc(bench_q)}" '
             f'data-keep-on="Sau khi xong: GIỮ GPU chạy (vẫn tính tiền)." data-keep-off="Sau khi xong: tắt GPU.">'
-            f'<input type="hidden" name="version" value="{v}">'
-            f'<button class="btn"{dis} title="{esc(bench_tip)}" aria-label="Benchmark v{v}">{icon("gauge")}<span>Benchmark</span></button></form>'
+            f'<input type="hidden" name="version" value="{v}"><input type="hidden" name="model" value="{esc(model)}">'
+            f'<button class="btn"{bench_dis} title="{esc(bench_tip)}" aria-label="Benchmark v{v}">{icon("gauge")}<span>Benchmark</span></button></form>'
             f'<label class="keep" title="{esc(keep_tip)}"><input type="checkbox" name="keep_serving" value="true" form="bench-{v}" '
-            f'aria-label="Giữ GPU sau Benchmark v{v}"{dis}>{icon("power")}</label></div>')
+            f'aria-label="Giữ GPU sau Benchmark v{v}"{bench_dis}>{icon("power")}</label></div>')
 
 
 def versions_table(versions: list[dict], ctx: dict, registry_error: str | None) -> str:
+    model = ctx["model"]
     ordered = [mv for mv in versions if not is_placeholder(mv)] + [mv for mv in versions if is_placeholder(mv)]
     base = ctx["base"]
     if registry_error:
         body = (f'<p class="empty bad" title="{esc(registry_error)}">{icon("x")}Không đọc được MLflow registry.'
                 f' <a href="{esc(MLFLOW_PUBLIC_URL)}">Mở MLflow</a></p>')
     elif not ordered:
-        body = '<p class="empty">Chưa có Model version nào. Đăng ký bằng <code>scripts/register_model_version.py</code>.</p>'
+        body = (f'<p class="empty">Chưa có Model version nào. Đăng ký bằng <code>scripts/register_model_version.py '
+                f'--name {esc(model)}</code>.</p>')
     else:
         rows = "".join(version_row(mv, ctx) for mv in ordered)
         body = ('<div class="panel tw"><table class="versions" aria-labelledby="versions-h"><thead><tr><th>Version</th><th>ID</th>'
-                '<th class="n" title="Top-1 offline trên tập test CIFAR-10; dòng dưới: chênh so với mốc">Top-1</th>'
+                f'<th class="n" title="Top-1 offline trên tập test {esc(ctx["dataset"] or "của dataset")}; dòng dưới: chênh so với mốc">Top-1</th>'
                 '<th class="n" title="Throughput tối đa trên L4; dòng dưới: gấp mấy lần mốc">ảnh/s tối đa</th>'
                 '<th class="n" title="p95 latency, concurrency 1, batch 1">p95 · c1</th>'
                 '<th class="n" title="VRAM lớn nhất khi benchmark">VRAM</th>'
@@ -1181,8 +1584,96 @@ def versions_table(versions: list[dict], ctx: dict, registry_error: str | None) 
     if ordered:
         ref = (f' · mốc <a href="#mv-{base["version"]}">v{base["version"]}</a>' if base
                else ' · <span title="Δ và × cần một baseline FP32 đã benchmark">chưa có mốc</span>')
-    aside = f'{logo("mlflow", False)}<code>{esc(REGISTERED_MODEL)}</code> · {len(versions)} version{ref}'
+    aside = f'{logo("mlflow", False)}<code>{esc(model)}</code> · {len(versions)} version{ref}'
     return f'<section id="versions">{heading("Model versions", aside, "versions-h")}{body}</section>'
+
+
+# ------------------------------------------------------------------ models
+
+ARCH_NAMES = {"resnet": "ResNet", "mobilenetv": "MobileNetV", "mobilenet": "MobileNet", "efficientnet": "EfficientNet",
+              "vgg": "VGG", "densenet": "DenseNet", "vit": "ViT", "convnext": "ConvNeXt", "regnet": "RegNet"}
+
+
+def arch_name(raw: str) -> str:
+    """The `source.arch` tag as people write it: resnet18 → ResNet-18, mobilenetv2 → MobileNetV2."""
+    low = raw.strip().lower()
+    for key in sorted(ARCH_NAMES, key=len, reverse=True):
+        if low.startswith(key):
+            rest, name = low[len(key):].lstrip("-_"), ARCH_NAMES[key]
+            return name + (("" if name.endswith("V") else "-") + rest.upper() if rest else "")
+    return raw.strip()
+
+
+def model_card(m: dict) -> dict:
+    """What the models table says about one registered model (from its versions' tags)."""
+    real = [mv for mv in m["versions"] if not is_placeholder(mv)]
+    t = (real or m["versions"] or [{"tags": {}}])[0]["tags"]
+    top1 = [x for mv in real if (x := num(mv["tags"].get("offline_top1_accuracy"))) is not None and 0 <= x <= 1]
+    tp = [num(mv["tags"].get("benchmark.max_images_per_s")) for mv in real if benchmarked(mv)]
+    n_bench, n_reg = plan_counts(real)
+    return {"arch": arch_name(t.get("source.arch") or ""), "dataset": (t.get("dataset.name") or "").strip(),
+            "classes": t.get("num_classes") or "", "shape": t.get("input.shape") or "", "real": len(real),
+            "ph": len(m["versions"]) - len(real), "top1": max(top1) if top1 else None, "tp": max(tp) if tp else None,
+            "bench": n_bench, "reg": n_reg,
+            "updated": max([m.get("updated") or 0] + [mv["created"] for mv in m["versions"]])}
+
+
+def progress_dots(n_bench: int, n_reg: int) -> str:
+    total = len(PLAN)
+    dots = "".join(f'<i class="{"on" if i < n_bench else "on wait" if i < n_reg else ""}"></i>' for i in range(total))
+    return (f'<span class="prog" title="{n_bench}/{total} nhóm variant đã benchmark · {n_reg}/{total} đã đăng ký">'
+            f'<span class="dots" aria-hidden="true">{dots}</span>{n_bench}/{total}</span>')
+
+
+def models_section(models: list[dict], selected: str, ctx: dict) -> str:
+    """Every registered model, one row each; the selected one is shown below (plan, versions, charts)."""
+    serving_mv, (state, label, _) = ctx["serving_mv"], ctx["triton"]
+    rows = []
+    for m in models:
+        c, name, cur = model_card(m), m["name"], m["name"] == selected
+        pills = []
+        if serving_mv is not None and serving_mv["model"] == name:
+            word = "Triton tắt" if state == "off" else label
+            pills.append(f'<span class="pill {state}" title="Triton đang gắn với {esc(name)} v{serving_mv["version"]}">'
+                         f'{sdot(state)}{esc(word)} · v{serving_mv["version"]}</span>')
+        if any(mm == name for mm, _ in ctx["busy"]):
+            pills.append('<span class="pill run"><span class="spin sm"></span>Đang chạy</span>')
+        link = (f'<a href="{esc(page_url(name))}" title="{esc(m["description"] or name)}"'
+                f'{" aria-current=true" if cur else ""}>{esc(name)}</a>')
+        arch = " · ".join(x for x in (c["arch"], c["dataset"]) if x)
+        shape = " · ".join(x for x in ((f'{c["classes"]} lớp' if c["classes"] else ""), c["shape"]) if x)
+        ph = (f' <span class="muted" title="{PH_TIP}">+{c["ph"]} {icon("flask")}</span>' if c["ph"] else "")
+        upd = (f'<td data-l="Cập nhật" title="{esc(when(c["updated"]))} (giờ Việt Nam)">{esc(ago(c["updated"]))}</td>'
+               if c["updated"] else '<td data-l="Cập nhật">–</td>')
+        rows.append(f'<tr{" class=cur" if cur else ""}><td class="mname"><div class="mn">{logo("pytorch", False)}<div>{link}'
+                    f'{f"""<div class="tags">{"".join(pills)}</div>""" if pills else ""}</div></div></td>'
+                    f'<td data-l="Kiến trúc"><div>{esc(arch) or "–"}{f"""<div class="sub mono">{esc(shape)}</div>""" if shape else ""}</div></td>'
+                    f'<td class="n" data-l="Version"><span>{c["real"]}{ph}</span></td>'
+                    f'<td data-l="Tiến độ">{progress_dots(c["bench"], c["reg"])}</td>'
+                    f'<td class="n" data-l="Top-1 tốt nhất">{pct(c["top1"])}</td>'
+                    f'<td class="n" data-l="ảnh/s tối đa">{thousands(c["tp"])}</td>'
+                    f'{upd}</tr>')
+    if not rows:
+        rows.append('<tr><td colspan="7" class="muted">Chưa có model nào trong MLflow registry.</td></tr>')
+    hint = ("Thêm model: đăng ký version đầu tiên bằng scripts/register_model_version.py --name <tên-model> "
+            "(cùng hợp đồng meta.yaml; model_version_id phải khác mọi model khác vì là tag image trên ECR)")
+    aside = f'<span title="{esc(hint)}">{logo("mlflow", False)}{len(models)} model · MLflow registry</span>'
+    return (f'<section>{heading("Models", aside, "models")}<div class="panel tw"><table class="models" aria-labelledby="models">'
+            f'<thead><tr><th>Model</th><th title="source.arch · dataset.name; dòng dưới: số lớp, input">Kiến trúc · dataset</th>'
+            f'<th class="n" title="Số Model version (không tính placeholder)">Version</th>'
+            f'<th title="5 nhóm variant theo Charter §3">Tiến độ</th><th class="n">Top-1 tốt nhất</th><th class="n">ảnh/s tối đa</th>'
+            f'<th>Cập nhật</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div></section>')
+
+
+def model_switcher(models: list[dict], selected: str) -> str:
+    """The page title; with several models, a menu to switch between them."""
+    if len(models) < 2:
+        return f"<h1>{esc(selected)}</h1>"
+    items = "".join(f'<li><a href="{esc(page_url(m["name"]))}"{" aria-current=page" if m["name"] == selected else ""}>'
+                    f'{logo("pytorch", False)}<span>{esc(m["name"])}</span><small>{len(m["versions"])} version</small></a></li>'
+                    for m in models)
+    return (f'<details class="msw"><summary title="Đổi model"><h1>{esc(selected)}</h1>{icon("chev")}{vh("Đổi model")}</summary>'
+            f'<ul>{items}</ul></details>')
 
 
 # ------------------------------------------------------------------ charts
@@ -1313,24 +1804,65 @@ def charts(versions: list[dict], metrics: dict[int, dict[str, float]]) -> str:
     return f'<section>{heading("Kết quả benchmark", aside, "charts")}<div class="charts">{cells}</div></section>'
 
 
-def timeline(runs: list[dict], gh_error: str | None) -> str:
+def timeline(runs: list[dict], gh_error: str | None, multi: bool = False, selected: str = "",
+             names: set[str] | None = None) -> str:
     items = []
     if gh_error:
         items.append(f'<tr class="gh-err"><td class="bcell"><span class="warn-i">{icon("alert")}</span></td>'
-                     f'<td colspan="4">{esc(gh_error)}{" · danh sách dưới có thể đã cũ" if runs else ""}</td></tr>')
+                     f'<td colspan="5">{esc(gh_error)}{" · danh sách dưới có thể đã cũ" if runs else ""}</td></tr>')
     elif not runs:
-        return '<tr><td colspan="5" class="muted">Chưa có lần chạy nào.</td></tr>'
-    for d in runs[:8]:
+        return '<tr><td colspan="6" class="muted">Chưa có lần chạy nào.</td></tr>'
+    for d in runs[:HISTORY_N]:
         active = d["status"] in ACTIVE_STATUSES
         dur = duration(d["started"]) if active else duration(d["started"], d["updated"])
         name = (f'<a class="rn" href="{esc(d["url"])}" title="Mở log trên GitHub">{icon(WF_ICON.get(d["workflow"], "gauge"))}'
                 f'{esc(WF_LABEL.get(d["workflow"], d["title"]))}</a>')
         if d["version"] is not None:
-            name += f' <a href="#mv-{d["version"]}" title="Xem dòng v{d["version"]}">v{d["version"]}</a>'
+            if d.get("model") and d["model"] in (names or ()):
+                target, tip = page_url(d["model"], f'mv-{d["version"]}'), f'Xem dòng v{d["version"]}'
+            else:  # a model this account cannot see (or no longer registered): the run itself
+                target, tip = d["url"], "Mở log trên GitHub (model không có trong registry bạn xem được)"
+            name += f' <a href="{esc(target)}" title="{esc(tip)}">v{d["version"]}</a>'
+        name += model_label(d, selected, multi)
+        est = run_estimate(d)
+        cost = f"≈ {usd(est)}" if est else "–"
         items.append(f'<tr><td class="bcell">{run_badge(d)}</td><td>{name}</td>'
                      f'<td class="whocell">{who(d)}</td><td title="{esc(when(d["created"]))} (giờ Việt Nam)">{esc(ago(d["created"]))}</td>'
-                     f'<td class="n">{esc(dur)}</td></tr>')
+                     f'<td class="n">{esc(dur)}</td><td class="n muted">{esc(cost)}</td></tr>')
     return "".join(items)
+
+
+RUN_COST_TIP = ("Ước tính theo giá on-demand AWS Seoul: node GPU L4 từ lúc bắt đầu build / bật Triton tới lúc xong, "
+                "node load gen trong bước đo, mỗi node thêm 10 phút chờ tắt. Không tính lúc xếp hàng, thời gian giữ GPU sau "
+                "Benchmark, và phí truyền dữ liệu giữa hai AZ")
+GPU_STEPS = ("Build TensorRT Engine", "Release the Model version", "Serve it")  # the L4 node is needed from the first
+
+
+def run_estimate(d: dict) -> float | None:
+    """Cost of one run from its steps' times (run_cost); None when no GPU step started or the steps are unknown."""
+    if d["workflow"] not in WORKFLOWS:
+        return None
+    steps, now = d.get("steps") or [], datetime.now(UTC)
+
+    def times(prefix: str) -> list[tuple[datetime, datetime | None]]:
+        out = []
+        for st in steps:
+            start = parse_time(st.get("started_at")) if st.get("name", "").startswith(prefix) else None
+            if start and st.get("conclusion") != "skipped":
+                out.append((start, parse_time(st.get("completed_at")) if st.get("status") == "completed" else None))
+        return out
+    gpu = sorted((t for p in GPU_STEPS for t in times(p)), key=lambda t: t[0])
+    if not gpu:
+        return None
+    if d["workflow"] == "benchmark":
+        free = times("Free the GPU")
+        end = free[0][1] if free and free[0][1] else (parse_time(d["updated"]) if d["status"] == "completed" else None)
+    else:
+        end = max((e for _, e in gpu if e), default=None) if all(e for _, e in gpu) else None
+    gpu_s = ((end or now) - gpu[0][0]).total_seconds()
+    bench = times("Benchmark (")
+    load_s = sum(((e or now) - b).total_seconds() for b, e in bench)
+    return billing.run_cost(gpu_s, load_s, gpu_tail=end is not None, loadgen_tail=bool(bench) and all(e for _, e in bench))
 
 
 # ------------------------------------------------------------------ page
@@ -1388,7 +1920,9 @@ code{font:12.5px MONO;background:var(--surface-2);border:1px solid var(--line);b
 
 /* page header */
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:22px 0 14px}
-h1{font-size:22px;line-height:1.25;font-weight:600;margin:0}
+h1{font-size:22px;line-height:1.25;font-weight:600;margin:0;overflow-wrap:anywhere}
+.page-head>div{min-width:0}.msw summary{max-width:100%}.msw summary h1{min-width:0}  /* long model names wrap */
+.aside code{overflow-wrap:anywhere;min-width:0}
 .stack{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px;font-size:13px;color:var(--muted)}
 .stack span{display:inline-flex;align-items:center;gap:6px;cursor:help}
 .head-r{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted);white-space:nowrap}
@@ -1406,7 +1940,7 @@ section{margin-top:26px}
 h2[id]{scroll-margin-top:12px}tr[id]{scroll-margin-top:12px}
 .sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:8px}
 h2{font-size:15px;font-weight:600;margin:0}
-.aside{font-size:12px;color:var(--muted);text-align:right;display:flex;align-items:center;gap:6px}
+.aside{font-size:12px;color:var(--muted);text-align:right;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
 .aside b{color:var(--fg);font-weight:600}.aside span{display:inline-flex;align-items:center;gap:6px}.aside span[title]{cursor:help}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:4px}
 .panel.pad{padding:16px}
@@ -1423,13 +1957,13 @@ h2{font-size:15px;font-weight:600;margin:0}
 .flash[title]{cursor:help}
 
 /* summary strip */
-.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--surface);border:1px solid var(--line);border-radius:4px}
+.summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--surface);border:1px solid var(--line);border-radius:4px}
 .cell{padding:14px 16px;min-width:0}.cell+.cell{border-left:1px solid var(--line)}
 .cell .k{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:7px}
 .cell .v{font-size:17px;font-weight:600;margin-top:6px;display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
 .cell .v .tags{font-weight:400}
 .cell .s{font-size:12px;color:var(--muted);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
-.cell .s .mono{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.cell .s .mono{font-size:12px;overflow-wrap:anywhere;max-width:100%}
 .cell .s .ic{width:14px;height:14px}
 
 /* status dot, run badge, chips */
@@ -1492,6 +2026,7 @@ a.pill:hover{text-decoration:none;background:var(--surface-2)}
 .meter .v small{font:400 12px SANS;color:var(--muted);margin-left:4px}
 .mbar{height:4px;background:var(--line);border-radius:2px;margin-top:8px;overflow:hidden}
 .mbar span{display:block;height:100%;background:var(--accent)}.mbar.hot span{background:var(--warn-bg)}
+.mbar.bad span{background:var(--bad)}.meter.bad .v{color:var(--bad)}
 .meters.peak .v{color:var(--muted)}.meters.peak .mbar span{background:var(--c0)}
 .hw-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:9px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
 .hw-foot span,.hw-foot a{display:inline-flex;align-items:center;gap:6px}.hw-foot span[title]{cursor:help}
@@ -1505,6 +2040,38 @@ a.pill:hover{text-decoration:none;background:var(--surface-2)}
 .pd{grid-column:2/5;font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dots{display:inline-flex;gap:3px}.dots i{width:9px;height:9px;border-radius:2px;box-shadow:inset 0 0 0 1.5px var(--line-2)}
 .dots i.on{background:var(--ok);box-shadow:none}.dots i.on.wait{background:var(--warn-bg)}
+
+/* cost */
+.cost{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(0,1fr);gap:12px;align-items:start}
+.meters.k4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.hw-none .ic{width:15px;height:15px;margin-right:6px;vertical-align:-3px}.hw-none[title]{cursor:help}
+.cbars{padding:0 16px 4px}.cbars .mcap{padding:4px 0 6px}
+.cbars svg{display:block;width:100%;height:auto;overflow:visible}
+.cbars .bar rect.sep{stroke:var(--surface);stroke-width:.75}  /* a hairline between stacked services (colour-blind safe) */
+.bar .hit{fill:transparent}.bar:hover .hit{fill:var(--surface-2)}
+.mb{stroke:var(--line-2);stroke-dasharray:3 3}.ml{font-family:SANS;font-size:11px;fill:var(--muted)}
+.legend i.sq{width:10px;height:10px;border:0;border-radius:2px;background:var(--c)}
+.legend b{font-weight:600;color:var(--fg);font-family:MONO;font-size:12px}.legend span[title]{cursor:help}
+.legend .lk{font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+.burn{padding:12px 16px 4px;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px;cursor:help}
+.burn b{font:600 26px/1.15 MONO}.burn small{font-size:13px;color:var(--muted)}
+.burn .muted{flex-basis:100%;font-size:12px;margin-top:2px}
+.rate{list-style:none;margin:6px 0 0;padding:0}
+.rate li{display:grid;grid-template-columns:20px minmax(0,1fr) auto;column-gap:10px;align-items:center;padding:8px 16px;
+  border-top:1px solid var(--line);cursor:help}
+.rate li>.lg,.rate li>.ic{width:18px;height:18px}
+.rate .pn small{display:block;font-size:11.5px;font-weight:400;color:var(--muted)}
+.rate b{font-size:13.5px;font-weight:600;text-align:right}
+.rate li.hot b{color:var(--warn)}.rate li.hot{box-shadow:inset 3px 0 0 var(--warn-bg)}
+.cell .v small{font-size:12px;font-weight:400;color:var(--muted)}
+.nobill{margin-left:auto}
+.cost.solo{grid-template-columns:1fr}
+.cost.solo .now{display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,3fr)}
+.cost.solo .hw-head,.cost.solo .hw-foot{grid-column:1/-1}
+.cost.solo .burn{padding:14px 16px;align-content:center}
+.cost.solo .rate{margin:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.cost.solo .rate li{border-top:0;border-left:1px solid var(--line);padding:14px 16px}
+.cost.solo .rate .pn small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* plan */
 .plan-row{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
@@ -1546,6 +2113,28 @@ td.n .speed{color:var(--fg);font-weight:600}
 .history td{white-space:nowrap}.history td.bcell{width:1%;padding-right:0}
 .rn{display:inline-flex;align-items:center;gap:7px;vertical-align:middle}.rn .ic{color:var(--muted)}
 tr.gh-err td{color:var(--warn)}
+.rmodel{margin-left:8px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.cell .s .rmodel,.job-top .rmodel{margin-left:0}  /* flex rows: the gap already spaces it */
+/* models */
+.mn{display:flex;align-items:center;gap:10px}.mn .lg{width:20px;height:20px;flex:none}
+.mname a{font-weight:600;overflow-wrap:anywhere}.mname .tags{display:flex;margin-top:4px}.mname .pill{white-space:normal}
+.mn>div{min-width:0}
+.models td .sub{font-size:11.5px;color:var(--muted);margin-top:2px}
+tr.cur td{background:var(--hi)}tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--accent)}tr.cur .mname a{color:var(--fg)}
+.prog{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;font-variant-numeric:tabular-nums;cursor:help}
+details.msw{position:relative}
+.msw summary{list-style:none;display:inline-flex;align-items:center;gap:6px;cursor:pointer;border-radius:4px}
+.msw summary::-webkit-details-marker{display:none}
+.msw summary:hover h1{color:var(--accent)}
+.msw summary .ic{width:18px;height:18px;color:var(--muted);transition:transform .15s}
+.msw[open] summary .ic{transform:rotate(180deg)}
+.msw ul{position:absolute;z-index:20;top:calc(100% + 6px);left:0;min-width:300px;max-width:calc(100vw - 32px);margin:0;padding:4px;
+  list-style:none;background:var(--surface);border:1px solid var(--line-2);border-radius:4px;box-shadow:0 6px 20px rgba(0,0,0,.14)}
+.msw li a{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:3px;color:var(--fg);font-size:13px}
+.msw li a:hover{background:var(--surface-2);text-decoration:none}
+.msw li a[aria-current]{background:var(--hi);font-weight:600}
+.msw li .lg{width:16px;height:16px;flex:none}.msw li span{overflow-wrap:anywhere}
+.msw small{margin-left:auto;padding-left:12px;color:var(--muted);font-weight:400;white-space:nowrap}
 
 /* buttons */
 .btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:13px;font-weight:500;height:30px;padding:0 11px;
@@ -1600,9 +2189,12 @@ footer{display:flex;justify-content:space-between;align-items:center;gap:16px;fl
   border-top:1px solid var(--line);color:var(--faint);font-size:12px}
 footer .src-list{display:inline-flex;align-items:center;gap:8px}
 
+@media (min-width:1001px) and (max-width:1180px){
+  .cbars .only-wide :is(.yl,.xl,.ml){font-size:13px}  /* the 760-unit chart is drawn smaller in the narrower column */
+}
 @media (max-width:1180px){
-  .summary{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .cell:nth-child(3){border-left:0}.cell:nth-child(n+3){border-top:1px solid var(--line)}
+  .summary{grid-template-columns:repeat(6,minmax(0,1fr))}  /* five cells: three, then two */
+  .cell{grid-column:span 2}.cell:nth-child(n+4){grid-column:span 3;border-top:1px solid var(--line)}.cell:nth-child(4){border-left:0}
   .charts{grid-template-columns:repeat(2,minmax(0,1fr))}
   .charts .wide:nth-last-child(4){grid-column:auto}  /* four charts: 2 × 2, the trade-off chart in its compact form */
   .charts .wide:nth-last-child(4) .only-wide{display:none!important}.charts .wide:nth-last-child(4) .only-narrow{display:block!important}
@@ -1610,9 +2202,21 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
 }
 @media (max-width:1000px){
   .links a span{display:none}
-  .hw{grid-template-columns:1fr}.meters{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .hw,.cost{grid-template-columns:1fr}
+  .cost.solo .now{display:block}.cost.solo .rate{border-top:1px solid var(--line)}.cost.solo .rate li:first-child{border-left:0}.meters{grid-template-columns:repeat(3,minmax(0,1fr))}
   .plan{padding:10px 12px}.pt-n{white-space:normal}
   /* model versions: one block per version instead of a wide table */
+  /* the models table as cards, like the versions table (7 columns do not fit below about 800 px) */
+  .tw table.models{min-width:0}
+  table.models,table.models tbody,table.models tr,table.models td{display:block}
+  table.models thead{display:none}
+  table.models tr{border-top:1px solid var(--line);padding:10px 14px}
+  table.models tbody tr:first-child{border-top:0}
+  table.models td{border:0;padding:3px 0;display:flex;justify-content:space-between;align-items:baseline;gap:12px;text-align:right}
+  table.models td[data-l]::before{content:attr(data-l);color:var(--muted);font-size:12px;text-align:left;white-space:nowrap}
+  table.models td.mname{display:block;text-align:left;padding-bottom:6px}
+  table.models td .sub{display:inline;margin-left:8px}
+  table.models tr.cur{background:var(--hi);box-shadow:inset 3px 0 0 var(--accent)}table.models tr.cur td{background:none;box-shadow:none}
   table.versions,table.versions tbody,table.versions tr,table.versions td{display:block}
   table.versions thead{display:none}
   table.versions tr{border-top:1px solid var(--line);padding:10px 14px}
@@ -1638,8 +2242,13 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
   h1{font-size:19px}
   .stack{gap:6px 14px;font-size:12px}
   .sec-head{flex-direction:column;gap:2px}.aside{text-align:left;flex-wrap:wrap}
-  .summary{grid-template-columns:1fr}.cell+.cell{border-left:0;border-top:1px solid var(--line)}
-  .meters{grid-template-columns:repeat(2,minmax(0,1fr))}.spec{margin-left:0;width:100%}.meter{padding:8px 14px 12px}
+  .summary{grid-template-columns:1fr}.cell+.cell{border-left:0;border-top:1px solid var(--line)}.cell,.cell:nth-child(n+4){grid-column:auto}
+  .meters,.meters.k4{grid-template-columns:repeat(2,minmax(0,1fr))}.spec{margin-left:0;width:100%}.meter{padding:8px 14px 12px}
+  .cbars{padding:0 14px 4px}.burn{padding:12px 14px 4px}.rate li{padding:8px 14px}
+  .cost.solo .now{display:block}.cost.solo .rate{display:block;border-top:0}.cost.solo .rate li{border-left:0;border-top:1px solid var(--line);padding:8px 14px}
+  .nobill{margin-left:0;width:100%}
+  .cbars .only-narrow :is(.yl,.xl){font-size:15px}.cbars .only-narrow .ml{font-size:14px}
+  .cbars svg.only-narrow{max-width:460px;margin:0 auto}  /* drawn 420 units wide: not blown up on a wide phone */
   .hw-head,.hw-foot,.mcap{padding-left:14px;padding-right:14px}.pools li{padding:8px 14px}
   .plan-row{grid-template-columns:1fr;gap:0;border:1px solid var(--line);border-radius:4px;background:var(--surface)}
   .plan{display:grid;grid-template-columns:20px minmax(0,1fr) auto;column-gap:10px;align-items:center;border:0;border-radius:0;padding:9px 14px}
@@ -1653,17 +2262,20 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
   .only-wide{display:none!important}.only-narrow{display:block!important}
   .tw table:not(.versions){min-width:480px}
   .history .whocell,.history th:nth-child(3){display:none}
+  .history td:nth-child(2){white-space:normal}.history .rmodel{display:block;margin:2px 0 0 25px}
   .chart figcaption{flex-direction:column;gap:0}
   /* line charts are drawn 420 units wide, the trade-off chart 600: larger text in SVG units stays readable */
   .yl,.xl,.al{font-size:14px}.chart .only-narrow .yl,.chart .only-narrow .xl,.chart .only-narrow .al{font-size:19px}
   .chart .only-narrow .pl{font-size:21px}.ln{stroke-width:2.25}
   .btn,.keep{height:44px}.keep{width:44px}
   .vnum{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
+  .msw summary{min-height:44px}.msw li a{min-height:44px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 """.replace("MONO", MONO).replace("SANS", SANS)
 )
 
+HW_SPLIT = "<!--rate-->"  # /hw answers the hardware panel, this, then the hourly estimate (PAGE_JS splits on it)
 THEME_JS = 'try{var t=localStorage.getItem("portal-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}'
 PAGE_JS = """(function(){
 var root=document.documentElement,btn=document.getElementById("theme");
@@ -1681,6 +2293,11 @@ document.querySelectorAll("form[data-confirm]").forEach(function(f){
     if(b){b.classList.add("sending");var s=b.querySelector("span");if(s)s.textContent="Đang gửi…"}
   });
 });
+var msw=document.querySelector("details.msw");
+if(msw){
+  document.addEventListener("click",function(e){if(msw.open&&!msw.contains(e.target))msw.open=false});
+  document.addEventListener("keydown",function(e){if(e.key==="Escape"&&msw.open){msw.open=false;msw.querySelector("summary").focus()}});
+}
 var every=parseInt(document.body.dataset.refresh||"0",10),cd=document.getElementById("countdown");
 if(every>0&&cd){
   var left=every,label=cd.querySelector("span"),paused=false;
@@ -1701,7 +2318,12 @@ if(hw&&hw.dataset.live&&!(every>0)){
   setInterval(function(){
     if(document.visibilityState!=="visible")return;
     fetch("hw",{credentials:"same-origin"}).then(function(r){return r.ok?r.text():null})
-      .then(function(t){if(t)hw.innerHTML=t}).catch(function(){});
+      .then(function(t){
+        if(!t)return;
+        var parts=t.split("<!--rate-->"),rate=document.getElementById("rate");
+        hw.innerHTML=parts[0];
+        if(rate&&parts[1]){var box=document.createElement("div");box.innerHTML=parts[1];if(box.firstElementChild)rate.replaceWith(box.firstElementChild)}
+      }).catch(function(){});
   },10000);
 }
 })();"""
@@ -1737,26 +2359,33 @@ FAVICON = "data:image/svg+xml," + quote(
     '<circle cx="16" cy="16" r="8" fill="none" stroke="#fff" stroke-width="3"/><circle cx="16" cy="16" r="3" fill="#4589ff"/></svg>')
 
 
-def stack() -> str:
-    """What the model and the platform are made of, as logos; details on hover."""
-    items = ((logo("pytorch", False), "ResNet-18", "Model ResNet-18, train bằng PyTorch"),
-             (icon("images"), "CIFAR-10", "Dataset CIFAR-10: 10 lớp, ảnh 32×32"),
-             (logo("onnx", False), "ONNX", "Model xuất ra ONNX, rồi build thành engine TensorRT"),
-             (logo("nvidia", False), "TensorRT · Triton", "Engine TensorRT, phục vụ bằng NVIDIA Triton Inference Server"),
-             (icon("chip"), "L4", "GPU NVIDIA L4 (g6.xlarge), chỉ bật khi cần"),
-             (logo("kubernetes", False), "EKS", "Kubernetes: cluster EKS apollo-mlops"),
-             (icon("cloud"), "Seoul", "AWS ap-northeast-2"))
+def stack(card: dict | None) -> str:
+    """What the selected model and the platform are made of, as logos; details on hover."""
+    card, items = card or {}, []
+    if card.get("arch"):
+        items.append((logo("pytorch", False), card["arch"], f'Kiến trúc {card["arch"]} (tag source.arch)'))
+    if card.get("dataset"):
+        tip = " · ".join(x for x in (f'Dataset {card["dataset"]}', f'{card["classes"]} lớp' if card.get("classes") else "",
+                                     f'input {card["shape"]}' if card.get("shape") else "") if x)
+        items.append((icon("images"), card["dataset"], tip))
+    items += [(logo("onnx", False), "ONNX", "Model xuất ra ONNX, rồi build thành engine TensorRT"),
+              (logo("nvidia", False), "TensorRT · Triton", "Engine TensorRT, phục vụ bằng NVIDIA Triton Inference Server"),
+              (icon("chip"), "L4", "GPU NVIDIA L4 (g6.xlarge), chỉ bật khi cần"),
+              (logo("kubernetes", False), "EKS", "Kubernetes: cluster EKS apollo-mlops"),
+              (icon("cloud"), "Seoul", "AWS ap-northeast-2")]
     return '<div class="stack">' + "".join(f'<span title="{esc(tip)}">{m}{esc(label)}</span>' for m, label, tip in items) + "</div>"
 
 
 OK_TEXT = {"release": "Đã gửi Release", "benchmark": "Đã gửi Benchmark"}
 ERR_TEXT = {"token": "Chỉ xem: Portal chưa có GitHub token", "denied": "Tài khoản này chỉ được xem",
             "mlflow": "Không đọc được MLflow, thử lại sau", "dup": "Version này đang chạy tác vụ đó rồi",
-            "github": "GitHub từ chối yêu cầu", "network": "Không gọi được GitHub, thử lại sau"}
+            "github": "GitHub từ chối yêu cầu", "network": "Không gọi được GitHub, thử lại sau",
+            "dataset": "Benchmark hiện chỉ đo được model CIFAR-10 (3×32×32, 10 lớp)",
+            "clash": "model_version_id của version này trùng với model khác: đăng ký lại với ID khác"}
 
 
-def flash_html(flash: dict, can_trigger: bool, why_not: str) -> str:
-    out, ver = "", f' v{flash["v"]}' if flash["v"] else ""
+def flash_html(flash: dict, can_trigger: bool, why_not: str, model: str = "") -> str:
+    out, ver = "", (f" {esc(model)}" if model else "") + (f' v{flash["v"]}' if flash["v"] else "")
     if flash["ok"]:
         out += (f'<div class="flash ok" role="status">{icon("check")}<b>{OK_TEXT[flash["ok"]]}{ver}</b>'
                 f'<a href="#flow">Xem tiến độ</a></div>')
@@ -1769,22 +2398,28 @@ def flash_html(flash: dict, can_trigger: bool, why_not: str) -> str:
 
 
 def render(user: str, data: dict, flash: dict) -> str:
-    versions, serving, runs = data["versions"], data["serving"], data["runs"]
+    models, serving, runs, model = data["models"], data["serving"], data["runs"], data["model"]
+    entry = next((m for m in models if m["name"] == model), None)
+    versions = entry["versions"] if entry else []
+    every = [mv for m in models for mv in m["versions"]]  # Triton serves one image: it may belong to any model
+    multi = len(models) > 1
     active = sorted((d for d in runs if d["status"] in ACTIVE_STATUSES),
                     key=lambda d: (d["status"] != "in_progress", d["created"] or ""))
-    busy: dict[int, dict] = {}
+    busy: dict[tuple[str, int], dict] = {}
     for d in active:
-        if d["version"] is not None:
-            busy.setdefault(d["version"], d)
+        if d["version"] is not None and d.get("model"):
+            busy.setdefault((d["model"], d["version"]), d)
     token = github_token() is not None
     can_trigger = token and may_trigger(user)
     why_not = "thiếu GitHub token" if not token else "tài khoản này chỉ được xem"
     starting = "error" not in serving and serving.get("replicas", 0) > serving.get("ready", 0)
     pending = flash["pending"] and not active
     refresh = REFRESH_S if (active or starting or pending) else 0
+    card = model_card(entry) if entry else None
     ctx = {"busy": busy, "can_trigger": can_trigger, "why_not": why_not, "queue": bool(active),
-           "triton": triton_state(serving, data["pods"]), "serving_mv": serving_version(versions, serving),
-           "base": baseline_ref(versions), "last": last_finished(runs)}
+           "triton": triton_state(serving, data["pods"]), "serving_mv": serving_version(every, serving, runs),
+           "base": baseline_ref(versions), "last": last_finished(runs), "model": model, "multi": multi,
+           "owners": owners_of(every), "dataset": card["dataset"] if card else ""}
 
     countdown = (f'<button id="countdown" class="cd" type="button" aria-pressed="false" title="Tạm dừng tự cập nhật">'
                  f'{icon("refresh")}{icon("pause")}<span>{refresh} s</span>{vh("tự cập nhật")}</button>') if refresh else ""
@@ -1796,14 +2431,18 @@ def render(user: str, data: dict, flash: dict) -> str:
                                                   (GRAFANA_URL, "grafana", "Grafana", "Grafana"),
                                                   (ARGOCD_URL, "argo", "Argo CD", "Argo CD"),
                                                   (f"{gh}/actions", "github", "GitHub Actions", "Actions")))
-    body = (summary(serving, data["pods"], versions, active, runs, data["gh_error"], pending)
-            + flow_panel(active, current_stage(active))
+    today = datetime.now(UTC).date()  # AWS bills by UTC day and month
+    rate = billing.hourly(data["nodes"], data["volumes"])
+    body = (summary(serving, data["pods"], every, active, runs, data["gh_error"], pending,
+                    cost_cell(data["bill"], rate, today), multi, model)
+            + flow_panel(active, current_stage(active), model, multi)
             + hardware_section(data["gpu"], data["nodes"], poll=not refresh)
-            + ("" if registry_error else plan_progress(versions))
+            + cost_section(data["bill"], data["nodes"], data["volumes"], data["gpu"], today)
+            + ("" if registry_error else models_section(models, model, ctx) + plan_progress(versions, model))
             + versions_table(versions, ctx, registry_error)
             + ("" if registry_error else charts(versions, data["metrics"])))
     return f"""<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{esc(REGISTERED_MODEL)} · Apollo Model Portal</title><link rel="icon" href="{FAVICON}">
+<title>{esc(model)} · Apollo Model Portal</title><link rel="icon" href="{FAVICON}">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <script>{THEME_JS}</script><style>{CSS}</style></head><body{refresh_attr}>
@@ -1813,13 +2452,13 @@ def render(user: str, data: dict, flash: dict) -> str:
 <div class="me"><span class="uname" title="Đăng nhập bằng tài khoản MLflow">{icon("user")}<span>{esc(user)}</span></span><button id="theme" class="tbtn" type="button" title="Sáng / tối" aria-label="Đổi giao diện sáng / tối">{icon("moon")}{icon("sun")}</button></div>
 </div></header>
 <main class="wrap">
-<div class="page-head"><div><h1>{esc(REGISTERED_MODEL)}</h1>{stack()}</div>
-<div class="head-r">{countdown}<a class="lbtn" href="{esc(MLFLOW_PUBLIC_URL)}/#/models/{esc(REGISTERED_MODEL)}">{logo("mlflow", False)}MLflow{icon("ext")}</a></div></div>
-{flash_html(flash, can_trigger, why_not)}{body}
+<div class="page-head"><div>{model_switcher(models, model)}{stack(card)}</div>
+<div class="head-r">{countdown}<a class="lbtn" href="{esc(mlflow_model_url(model))}">{logo("mlflow", False)}MLflow{icon("ext")}</a></div></div>
+{flash_html(flash, can_trigger, why_not, model if multi or registry_error or model != REGISTERED_MODEL else "")}{body}
 <section>{heading("Lịch sử chạy", "giờ Việt Nam (UTC+7)", "history-h")}<div class="panel tw"><table class="history" aria-labelledby="history-h">
-<thead><tr><th>{vh("Kết quả")}</th><th>Tác vụ</th><th>Người chạy</th><th>Lúc</th><th class="n">Thời lượng</th></tr></thead>
-<tbody>{timeline(runs, data["gh_error"])}</tbody></table></div></section>
-<footer><span>Apollo · AIO MLOps 2026</span><span class="src-list" title="Dữ liệu đọc trực tiếp mỗi lần tải trang">Dữ liệu từ {logo("mlflow")}{logo("github")}{logo("kubernetes")}{logo("grafana")}</span></footer>
+<thead><tr><th>{vh("Kết quả")}</th><th>Tác vụ</th><th>Người chạy</th><th>Lúc</th><th class="n">Thời lượng</th><th class="n" title="{esc(RUN_COST_TIP)}">Chi phí</th></tr></thead>
+<tbody>{timeline(runs, data["gh_error"], multi, model, {m["name"] for m in models})}</tbody></table></div></section>
+<footer><span>Apollo · AIO MLOps 2026</span><span class="src-list" title="Dữ liệu đọc trực tiếp mỗi lần tải trang">Dữ liệu từ {logo("mlflow")}{logo("github")}{logo("kubernetes")}{logo("grafana")}{icon("cloud", "AWS Billing")}</span></footer>
 </main><script>{PAGE_JS}</script></body></html>"""
 
 
@@ -1834,22 +2473,31 @@ def _int(v: str) -> int | None:
     return int(v) if v.isdigit() and len(v) < 11 else None
 
 
-def load(creds: HTTPBasicCredentials) -> dict:
+def pick_model(names: list[str], wanted: str, serving_model: str | None) -> str:
+    """The model the page shows: the one asked for (?m=), else the one Triton serves, else REGISTERED_MODEL, else
+    the first. With the registry unreadable (no names), a well-formed ?m= is kept so notices name the right model."""
+    if wanted in names or (not names and MODEL_RE.match(wanted)):
+        return wanted
+    if serving_model in names:
+        return serving_model
+    return REGISTERED_MODEL if REGISTERED_MODEL in names or not names else names[0]
+
+
+def load(creds: HTTPBasicCredentials, wanted: str = "") -> dict:
     """Everything the page shows, fetched in parallel (each source fails on its own)."""
-    jobs = {"versions": _pool.submit(model_versions, creds), "serving": _pool.submit(serving_now),
+    jobs = {"models": _pool.submit(registry, creds), "serving": _pool.submit(serving_now),
             "pods": _pool.submit(triton_pods), "runs": _pool.submit(collect_runs),
-            "gpu": _pool.submit(gpu_status), "nodes": _pool.submit(cluster_nodes)}
+            "gpu": _pool.submit(gpu_status), "nodes": _pool.submit(cluster_nodes),
+            "volumes": _pool.submit(cluster_volumes), "bill": _pool.submit(billing.bill)}
     registry_error = None
     try:
-        versions = jobs["versions"].result()
+        models = jobs["models"].result()
     except (httpx.HTTPError, ValueError, KeyError) as e:
         log.warning("MLflow registry: %s", e)
         status = getattr(getattr(e, "response", None), "status_code", None)
         if status == 401:
             _auth_cache.pop(_key(creds), None)
-        versions, registry_error = [], f"HTTP {status}" if status else "MLflow không phản hồi"
-    metrics_jobs = {mv["version"]: _pool.submit(benchmark_metrics, mv["tags"]["benchmark.run_id"], creds)
-                    for mv in versions if mv["tags"].get("benchmark.run_id")}
+        models, registry_error = [], f"HTTP {status}" if status else "MLflow không phản hồi"
 
     def get(name: str, fallback):  # one broken source must not take the page down
         try:
@@ -1857,62 +2505,82 @@ def load(creds: HTTPBasicCredentials) -> dict:
         except Exception:
             log.exception("portal source %s", name)
             return fallback
+    serving = get("serving", {"error": "Không đọc được Kubernetes"})
     runs, gh_error = get("runs", ([], "GitHub lỗi"))
-    return {"versions": versions, "registry_error": registry_error,
-            "serving": get("serving", {"error": "Không đọc được Kubernetes"}), "pods": get("pods", None),
+    served = serving_version([mv for m in models for mv in m["versions"]], serving, runs)
+    model = pick_model([m["name"] for m in models], wanted, served["model"] if served else None)
+    versions = next((m["versions"] for m in models if m["name"] == model), [])
+    metrics_jobs = {mv["version"]: _pool.submit(benchmark_metrics, mv["tags"]["benchmark.run_id"], creds)
+                    for mv in versions if mv["tags"].get("benchmark.run_id")}
+    return {"models": models, "model": model, "registry_error": registry_error,
+            "serving": serving, "pods": get("pods", None),
             "runs": runs, "gh_error": gh_error, "gpu": get("gpu", {"gpus": [], "history": None, "error": "Không đọc được Mimir"}),
-            "nodes": get("nodes", None), "metrics": {v: f.result() for v, f in metrics_jobs.items()}}
+            "nodes": get("nodes", None), "volumes": get("volumes", None),
+            "bill": get("bill", {"connected": True, "budget": None, "days": None, "error": "Lỗi đọc chi phí"}),
+            "metrics": {v: f.result() for v, f in metrics_jobs.items()}}
 
 
 @app.get("/", response_class=HTMLResponse)
-def index(ok: str = "", e: str = "", v: str = "", s: str = "", t: str = "",
+def index(ok: str = "", e: str = "", v: str = "", s: str = "", t: str = "", m: str = "",
           creds: HTTPBasicCredentials = Depends(current_user)) -> str:
     sent = _int(t)
     pending = ok in OK_TEXT and sent is not None and 0 <= time.time() - sent <= PENDING_S
     flash = {"ok": ok if pending else "",  # an old or hand-made link shows no "sent" notice
              "err": e if e in ERR_TEXT else "", "v": _int(v), "s": _int(s), "pending": pending}
-    return render(creds.username, load(creds), flash)
+    return render(creds.username, load(creds, m[:200]), flash)
 
 
 @app.get("/hw", response_class=HTMLResponse)
 def hardware_fragment(creds: HTTPBasicCredentials = Depends(current_user)) -> str:
-    """The hardware panel alone, for the page's live refresh while a GPU runs."""
-    return hardware(gpu_status(), cluster_nodes())
+    """The hardware panel and the hourly estimate, for the page's live refresh while a GPU runs."""
+    gpu, nodes = gpu_status(), cluster_nodes()
+    rate = billing.hourly(nodes, cluster_volumes())
+    return (hardware(gpu, nodes) + HW_SPLIT
+            + cost_now(rate, nodes, (gpu.get("history") or {}).get("hours"), billed=billing.bill().get("connected", False)))
 
 
-def _trigger(workflow: str, version: int, creds: HTTPBasicCredentials, extra: dict | None = None) -> RedirectResponse:
+def _trigger(workflow: str, model: str, version: int, creds: HTTPBasicCredentials,
+             extra: dict | None = None) -> RedirectResponse:
     def back(**q) -> RedirectResponse:  # the routes live under /actions/: "../" is the page, also behind a path prefix
         return RedirectResponse("../?" + urlencode(q), status_code=303)
 
+    if not MODEL_RE.match(model):  # it goes into an MLflow filter and the workflow refuses anything else
+        raise HTTPException(404, "Tên model không hợp lệ")
     if not may_trigger(creds.username):
-        return back(e="denied")
+        return back(m=model, e="denied")
     if not github_token():
-        return back(e="token")
+        return back(m=model, e="token")
     try:
-        known = {mv["version"] for mv in model_versions(creds)}
+        target = next((mv for mv in model_versions(creds, model) if mv["version"] == version), None)
+        if target is None:
+            raise HTTPException(404, f"{model} v{version} không có trong registry")
+        if workflow == "benchmark" and bench_mismatch(target["tags"]):
+            return back(m=model, e="dataset", v=version)
+        if mvid_of(target) and clashes(target, owners_of([mv for m in registry(creds) for mv in m["versions"]])):
+            return back(m=model, e="clash", v=version)
     except (httpx.HTTPError, ValueError, KeyError) as e:
         log.warning("MLflow registry during %s: %s", workflow, e)
-        return back(e="mlflow")
-    if version not in known:
-        raise HTTPException(404, f"{REGISTERED_MODEL} v{version} không có trong registry")
+        return back(m=model, e="mlflow")
     runs, _ = collect_runs()
-    if any(d["version"] == version and d["workflow"] == workflow and d["status"] in ACTIVE_STATUSES for d in runs):
-        return back(e="dup", v=version)
-    inputs = {"model_name": REGISTERED_MODEL, "model_version": str(version), "requested_by": f"portal:{creds.username}", **(extra or {})}
+    if any(d["model"] == model and d["version"] == version and d["workflow"] == workflow and d["status"] in ACTIVE_STATUSES
+           for d in runs):
+        return back(m=model, e="dup", v=version)
+    inputs = {"model_name": model, "model_version": str(version), "requested_by": f"portal:{creds.username}", **(extra or {})}
     try:
         dispatch(workflow, inputs)
     except Refused as r:
-        return back(e=r.code, **({"s": r.status} if r.status else {}))
-    log.info("dispatch %s v%s by %s", workflow, version, creds.username)
-    return back(ok=workflow, v=version, t=int(time.time()))
+        return back(m=model, e=r.code, **({"s": r.status} if r.status else {}))
+    log.info("dispatch %s %s v%s by %s", workflow, model, version, creds.username)
+    return back(m=model, ok=workflow, v=version, t=int(time.time()))
 
 
 @app.post("/actions/release", dependencies=[Depends(same_origin)])
-def release(version: int = Form(...), creds: HTTPBasicCredentials = Depends(current_user)) -> RedirectResponse:
-    return _trigger("release", version, creds)
+def release(version: int = Form(...), model: str = Form(REGISTERED_MODEL),
+            creds: HTTPBasicCredentials = Depends(current_user)) -> RedirectResponse:
+    return _trigger("release", model, version, creds)
 
 
 @app.post("/actions/benchmark", dependencies=[Depends(same_origin)])
-def benchmark(version: int = Form(...), keep_serving: str = Form("false"),
+def benchmark(version: int = Form(...), model: str = Form(REGISTERED_MODEL), keep_serving: str = Form("false"),
               creds: HTTPBasicCredentials = Depends(current_user)) -> RedirectResponse:
-    return _trigger("benchmark", version, creds, {"keep_serving": "true" if keep_serving == "true" else "false"})
+    return _trigger("benchmark", model, version, creds, {"keep_serving": "true" if keep_serving == "true" else "false"})
