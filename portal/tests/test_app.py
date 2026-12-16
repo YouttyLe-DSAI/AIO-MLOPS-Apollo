@@ -218,7 +218,7 @@ def test_live_progress_of_a_running_benchmark(client):
     # the busy row offers its log, not a second run
     row = body[body.index('id="mv-1"'):]
     row = row[:row.index("</tr>")]
-    assert "https://x/42" in row and "actions/benchmark" not in row
+    assert 'href="runs/42"' in row and "actions/benchmark" not in row
 
 
 def test_failed_step_is_shown_as_failed(client):
@@ -653,4 +653,4 @@ def test_a_run_of_a_model_not_shown_names_its_model(client):
     body = client.get("/", headers=AUTH).text  # only resnet18-cifar10 is visible to this account
     assert body.count('<span class="rmodel mono">mobilenetv2-cifar10</span>') >= 3  # summary, job, history
     history = body[body.index('class="history"'):]
-    assert 'href="https://x/7" title="Mở log trên GitHub' in history  # no link to a model page it cannot show
+    assert 'href="runs/9" title="Các bước và log (model không có' in history  # no link to a model page it cannot show

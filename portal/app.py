@@ -13,11 +13,13 @@ state of its own:
   hourly estimate from the running nodes and volumes at AWS's public prices.
 - Release / Benchmark = GitHub Actions workflow_dispatch (release.yml / benchmark.yml) with a
   fine-grained token (Actions: read and write on this repo only), mounted from Secret portal-github.
-  Without that Secret the portal is read-only.
+  Without that Secret the portal is read-only. serve.yml turns Triton on / off the same way.
+- Logs = /runs/<id>: GitHub's log of a finished run; while it runs, the Jobs' output from Loki.
+- The same data and actions as JSON for scripts and the CLI (apollo.py): api.py, under /api.
 
 The page is laid out like an operations console: little text, icons and tool logos (logos.py), details
 in tooltips. From the top: the stack, a summary strip (what Triton serves, its numbers, what is running),
-the deployment flow (each step opens its tool; live checklist while a workflow runs, and the page reloads
+the deployment flow (each step leads to its section; live checklist while a workflow runs, and the page reloads
 itself), the hardware (GPU meters, node pools), the cost (this month against the budget, cost per day, what the
 running nodes cost per hour), progress against the five variant groups of the Charter,
 one row per Model version with its benchmark numbers, the difference to the newest benchmarked baseline
@@ -57,6 +59,7 @@ MLFLOW_URL = os.environ.get("MLFLOW_URL", "http://mlflow.mlflow.svc.cluster.loca
 MLFLOW_PUBLIC_URL = os.environ.get("MLFLOW_PUBLIC_URL", "https://mlflow.3-39-32-158.sslip.io")
 GRAFANA_URL = os.environ.get("GRAFANA_URL", "https://grafana.3-39-32-158.sslip.io")
 ARGOCD_URL = os.environ.get("ARGOCD_URL", "https://argocd.3-39-32-158.sslip.io")
+LOKI_URL = os.environ.get("LOKI_URL", "http://loki.monitoring.svc:3100")
 MIMIR_URL = os.environ.get("MIMIR_URL", "http://mimir.monitoring.svc:9009/prometheus")
 REGISTERED_MODEL = os.environ.get("REGISTERED_MODEL", "resnet18-cifar10")  # shown first when Triton serves nothing known
 GITHUB_REPO = os.environ.get("GITHUB_REPO", "YouttyLe-DSAI/AIO-MLOPS-Apollo")
@@ -66,7 +69,7 @@ TRITON_DEPLOYMENT = os.environ.get("TRITON_DEPLOYMENT", "triton")
 GPU_NODE_MAX = int(os.environ.get("GPU_NODE_MAX", "2"))  # node group gpu-l4 (Terraform var.gpu_node_max)
 PORTAL_OPERATORS = frozenset(u.strip() for u in os.environ.get("PORTAL_OPERATORS", "").split(",") if u.strip())
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
-WORKFLOWS = {"release": "release.yml", "benchmark": "benchmark.yml"}
+WORKFLOWS = {"release": "release.yml", "benchmark": "benchmark.yml", "serve": "serve.yml"}
 WF_LABEL = {"release": "Release", "benchmark": "Benchmark"}
 ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "requested", "pending"}
 CONCURRENCY = (1, 2, 4, 8, 16, 32)  # benchmark matrix (infra/benchmark/benchmark.yaml)
@@ -86,6 +89,7 @@ _auth_cache: dict[str, float] = {}  # HMAC(user:password) -> expiry
 _AUTH_SALT = os.urandom(32)  # per process: the cache keys are useless outside this pod
 _runs_cache: dict[str, tuple[float, list, str | None]] = {}  # workflow -> (expiry, runs, error)
 _steps_cache: dict[tuple[int, int], tuple[float, list]] = {}  # (run id, attempt)
+_log_cache: dict[tuple[int, int], list[str]] = {}  # (run id, attempt) -> log of a finished run
 _metrics_cache: dict[str, dict[str, float]] = {}  # benchmark run_id -> metrics (a finished run never changes)
 _metrics_failed: dict[str, float] = {}  # run_id -> retry after
 _hw_cache: dict[str, tuple[float, object]] = {}
@@ -455,6 +459,8 @@ def run_steps(run_id: int, finished: bool = False, attempt: int = 1) -> list[dic
 
 
 HISTORY_N = 8  # runs in the history table
+SERVE_RE = re.compile(r"^serve (?P<action>on|off)(?: \((?P<by>[^)]*)\))?$")
+SERVE_TITLE = {"on": "Bật Triton", "off": "Tắt Triton"}
 TITLE_RE = re.compile(r"^(?P<wf>release|benchmark) (?P<model>\S+) v(?P<ver>\d+)(?: \((?P<by>[^)]*)\))?$")
 
 
@@ -462,14 +468,94 @@ def describe(workflow: str, r: dict) -> dict:
     """A GitHub run in the portal's terms; run-name is '<workflow> <model> v<N> (<requested_by>)'."""
     title = r.get("display_title") or r.get("name") or workflow
     m = TITLE_RE.match(title)
+    sv = SERVE_RE.match(title) if workflow == "serve" else None
     actor = (r.get("triggering_actor") or r.get("actor") or {}).get("login", "")
     attempt = r.get("run_attempt")
     return {"id": r.get("id"), "attempt": attempt if isinstance(attempt, int) and attempt > 0 else 1,
-            "workflow": m["wf"] if m else workflow, "title": title, "model": m["model"] if m else None,
-            "version": int(m["ver"]) if m else None, "by": m["by"] if m and m["by"] else actor,
+            "workflow": m["wf"] if m else workflow, "title": SERVE_TITLE[sv["action"]] if sv else title,
+            "action": sv["action"] if sv else None, "model": m["model"] if m else None,
+            "version": int(m["ver"]) if m else None, "by": (m or sv)["by"] if (m or sv) and (m or sv)["by"] else actor,
             "url": r.get("html_url", ""), "status": r.get("status", ""), "conclusion": r.get("conclusion") or "",
             "created": r.get("created_at"), "started": r.get("run_started_at") or r.get("created_at"),
             "updated": r.get("updated_at")}
+
+
+def run_info(run_id: int) -> dict | None:
+    """One run of the portal's workflows, described; None when it does not exist or belongs to another workflow.
+    Raises Refused when GitHub cannot be read."""
+    try:
+        r = httpx.get(f"https://api.github.com/repos/{GITHUB_REPO}/actions/runs/{run_id}", headers=github_headers(), timeout=TIMEOUT)
+        raw = r.json() if r.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError) as e:
+        log.warning("GitHub run %s: %s", run_id, e)
+        raise Refused("network") from e
+    if r.status_code == 404:
+        return None
+    if r.status_code != 200:
+        raise Refused("github_read", r.status_code)
+    file = str(raw.get("path", "")).split("@")[0].rsplit("/", 1)[-1]
+    wf = next((k for k, f in WORKFLOWS.items() if f == file), None)
+    if wf is None:
+        return None
+    d = describe(wf, raw)
+    d["steps"] = run_steps(run_id, d["status"] not in ACTIVE_STATUSES, d["attempt"])
+    return d
+
+
+LOG_NOISE = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?|\x1b\[[0-9;]*[A-Za-z]", re.M)  # GitHub's timestamps, ANSI colours
+LOG_LINES = 5000
+
+
+def run_log(d: dict) -> tuple[list[str], str, str | None]:
+    """(lines, source, error) of one run. GitHub hands out a log only when the job is finished; until then the
+    output of the Jobs in namespace `release` comes from Loki (runs go one at a time, so they are this run's)."""
+    if d["status"] in ACTIVE_STATUSES:
+        return (*live_log(d), None) if d["workflow"] != "serve" and d["status"] == "in_progress" else ([], "github", None)
+    key = (d["id"], d["attempt"])
+    if key in _log_cache:
+        return _log_cache[key], "github", None
+    base = f"https://api.github.com/repos/{GITHUB_REPO}/actions"
+    try:
+        r = httpx.get(f"{base}/runs/{d['id']}/jobs", headers=github_headers(), timeout=TIMEOUT)
+        jobs = r.json().get("jobs", []) if r.status_code == 200 else []
+        if r.status_code != 200:
+            return [], "github", github_error(r.status_code)
+        lines: list[str] = []
+        for job in jobs:  # the log itself lives on another host: httpx drops the token on that redirect
+            r = httpx.get(f"{base}/jobs/{job['id']}/logs", headers=github_headers(), timeout=httpx.Timeout(20.0, connect=3.0),
+                          follow_redirects=True)
+            if r.status_code in (404, 410):
+                return [], "github", "GitHub không còn giữ log của lần chạy này"
+            if r.status_code != 200:
+                return [], "github", github_error(r.status_code)
+            lines += [x.replace("##[group]", "▸ ", 1) for x in LOG_NOISE.sub("", r.text).splitlines() if x != "##[endgroup]"]
+    except (httpx.HTTPError, ValueError, KeyError) as e:
+        log.warning("GitHub log of run %s: %s", d["id"], e)
+        return [], "github", "GitHub không phản hồi"
+    lines = lines[-LOG_LINES:]
+    if len(_log_cache) >= 20:
+        _log_cache.pop(next(iter(_log_cache)))
+    _log_cache[key] = lines
+    return lines, "github", None
+
+
+def live_log(d: dict) -> tuple[list[str], str]:
+    # GitHub's run_started_at counts the time in the queue, when the Jobs still belong to the run before: use the first step
+    begun = [t for st in d.get("steps") or [] if (t := parse_time(st.get("started_at")))]
+    if not begun:
+        return [], "loki"
+    start = min(begun)
+    try:
+        r = httpx.get(f"{LOKI_URL}/loki/api/v1/query_range", timeout=httpx.Timeout(6.0, connect=2.0),
+                      params={"query": '{namespace="release"}', "start": str(int(start.timestamp()) * 10**9), "limit": 500,
+                              "direction": "backward"})
+        streams = r.json().get("data", {}).get("result", []) if r.status_code == 200 else []
+    except (httpx.HTTPError, ValueError) as e:
+        log.warning("Loki: %s", e)
+        streams = []
+    rows = sorted(((int(ts), f'[{s.get("stream", {}).get("container", "")}] {line}') for s in streams for ts, line in s.get("values", [])),
+                  key=lambda x: x[0])
+    return [LOG_NOISE.sub("", line) for _, line in rows], "loki"
 
 
 def collect_runs() -> tuple[list[dict], str | None]:
@@ -646,10 +732,11 @@ ICONS = {
     "trend": '<path d="m3.5 17.5 6-6 4 4 7-7.5"/><path d="M15.5 8h5v5"/>',
     "calendar": '<rect x="4" y="5.5" width="16" height="14" rx="1.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
     "wallet": '<path d="M4 7.5A1.5 1.5 0 0 1 5.5 6H18v3"/><rect x="4" y="9" width="16.5" height="10" rx="1.5"/><path d="M16.5 14h.01"/>',
+    "terminal": '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="m7 9.5 3 2.5-3 2.5M12.5 15H17"/>',
     "server": ('<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/>'
                '<path d="M8 7.5h.01M8 16.5h.01"/>'),
 }
-WF_ICON = {"release": "rocket", "benchmark": "gauge"}
+WF_ICON = {"release": "rocket", "benchmark": "gauge", "serve": "power"}
 
 
 def icon(name: str, label: str = "") -> str:
@@ -777,7 +864,7 @@ def heading(title: str, aside: str = "", anchor: str = "") -> str:
 
 
 # Steps of release.yml / benchmark.yml as the audience sees them: GitHub step-name prefix, short label,
-# details (tooltip), pipeline stage (flow_nodes). Steps before the first of these fold into "Chuẩn bị";
+# details (tooltip), pipeline stage (FLOW_NODES). Steps before the first of these fold into "Chuẩn bị";
 # the rest are hidden.
 MAIN_STEPS = (
     ("Build TensorRT Engine", "Build engine", "Build TensorRT engine và image Serving trên GPU L4, đẩy lên ECR", 2),
@@ -785,6 +872,7 @@ MAIN_STEPS = (
     ("Pin the Serving image tag", "Gắn vào Triton", "Ghi tag vào GitOps, Argo CD deploy Triton", 3),
     ("Serve it", "Bật Triton", "Ghi tag + replicas 1 vào GitOps, Argo CD bật Triton trên GPU L4", 3),
     ("Benchmark (", "Đo hiệu năng", "Smoke test + Perf Analyzer (12 cấu hình × 3 lần đo), ghi vào MLflow", 4),
+    ("Set Triton replicas", "Ghi vào GitOps", "Đổi replicas trong GitOps, Argo CD bật / tắt Triton", 3),
     ("Free the GPU", "Tắt GPU", "replicas 0: Cluster Autoscaler trả node L4", 4),
 )
 PREP_STEP = ("Chuẩn bị", "Runner, đăng nhập AWS (OIDC), kết nối EKS", 2)
@@ -841,24 +929,28 @@ def mlflow_model_url(model: str, version: int | None = None) -> str:
     return f"{MLFLOW_PUBLIC_URL}/#/models/{quote(model, safe='')}" + (f"/versions/{version}" if version is not None else "")
 
 
+def run_url(d: dict) -> str:
+    """The portal's own page of a run (steps and log)."""
+    return f"runs/{d['id']}" if d.get("id") else d["url"]
+
+
 def page_url(model: str, anchor: str = "") -> str:
     """This page showing `model` (relative, so it also works behind a path prefix)."""
     return "?" + urlencode({"m": model}) + (f"#{anchor}" if anchor else "")
 
 
-def flow_nodes(model: str) -> tuple[tuple[str, str, str, str], ...]:
-    """The platform flow: label, tooltip, mark, where it lives (each step opens its tool)."""
-    wf = f"https://github.com/{GITHUB_REPO}/actions/workflows"
-    return (("Đăng ký", "MLflow Model Registry", logo("mlflow", False), mlflow_model_url(model)),
-            ("Release", "GitHub Actions: build TensorRT engine trên L4, đẩy image lên ECR", icon("rocket"), f"{wf}/release.yml"),
-            ("Deploy", "Argo CD đồng bộ Triton từ GitOps", logo("argo", False), ARGOCD_URL),
-            ("Benchmark", "GitHub Actions: smoke test + Perf Analyzer trên Triton", icon("gauge"), f"{wf}/benchmark.yml"),
-            ("Theo dõi", "Dashboard GPU và Triton trên Grafana", logo("grafana", False), f"{GRAFANA_URL}/d/apollo-triton"))
+FLOW_NODES = (  # the platform flow: label, tooltip, mark, the section of this page that shows it
+    ("Đăng ký", "MLflow Model Registry: các version đã đăng ký", logo("mlflow", False), "#versions"),
+    ("Release", "Build TensorRT engine trên L4, đẩy image lên ECR: bấm Release ở dòng của version", icon("rocket"), "#versions"),
+    ("Deploy", "Argo CD đồng bộ Triton từ GitOps", logo("argo", False), "#triton"),
+    ("Benchmark", "Smoke test + Perf Analyzer trên Triton: kết quả đo", icon("gauge"), "#charts"),
+    ("Theo dõi", "GPU và node đang chạy", logo("grafana", False), "#hw"),
+)
 
 
-def pipeline(stage: int, model: str) -> str:
+def pipeline(stage: int) -> str:
     out = []
-    for i, (name, tip, mark, url) in enumerate(flow_nodes(model), 1):
+    for i, (name, tip, mark, url) in enumerate(FLOW_NODES, 1):
         st = "now" if i == stage else ("done" if stage and i < stage else "")
         badge = '<span class="spin sm"></span>' if st == "now" else (icon("check") if st == "done" else "")
         word = vh(f" ({STEP_WORD[st]})") if st else ""
@@ -913,6 +1005,63 @@ def plan_progress(versions: list[dict], model: str) -> str:
     aside = f'<code>{esc(model)}</code> · <b>{n_bench}/{total}</b> đã benchmark · <b>{n_reg}/{total}</b> đã đăng ký'
     return (f'<section>{heading("Tiến độ theo kế hoạch", aside, "plan")}'
             f'<ol class="plan-row" aria-labelledby="plan">{"".join(tiles)}</ol></section>')
+
+
+HANDOFF_URL = f"https://github.com/{GITHUB_REPO}/blob/main/docs/handoff-checklist.md"
+COND_STATE = {"ok": "Đạt", "part": "Đạt một phần", "no": "Chưa đạt", "manual": "Cần người xác nhận"}
+SMOKE_PP = 0.5  # infra/benchmark/benchmark.yaml smoke_test.tolerance_pp
+
+
+def conditions(versions: list[dict]) -> list[dict]:
+    """The Charter's success criteria (§9) checked against what the registry holds: {"id", "name", "state", "detail"}.
+    Only facts the platform can see count as ok; the rest says that a person has to confirm it."""
+    real = [mv for mv in versions if not is_placeholder(mv)]
+    done = [mv for mv in real if benchmarked(mv)]
+    n, total = len(done), len(PLAN)
+    groups = [(name, any(match(variant_of(mv["tags"]), precision_of(mv["tags"])) for mv in done)) for name, *_, match in PLAN]
+    missing = [name for name, ok in groups if not ok]
+
+    def share(good: int) -> str:  # over the benchmarked versions
+        return "no" if not n or not good else "ok" if good == n else "part"
+
+    def smoke_ok(t: dict) -> bool:
+        a, b = num(t.get("benchmark.smoke_top1")), num(t.get("offline_top1_accuracy"))
+        return a is not None and b is not None and abs(a - b) * 100 <= SMOKE_PP + 1e-9
+    smoke = sum(smoke_ok(mv["tags"]) for mv in done)
+    full = sum(bench_status(mv) == "completed" for mv in done)
+    trace = sum(bool(mv["tags"].get("benchmark.run_id") and mvid_of(mv)) for mv in done)
+    int8 = [mv for mv in real if precision_of(mv["tags"]) == "INT8"]
+    calib = sum((mv["tags"].get("dataset.calibration_source") or "").strip().lower().startswith("train") for mv in int8)
+    pruned = [mv for mv in real if variant_of(mv["tags"]).startswith("prun")]
+    none = "chưa có version nào được benchmark"
+    return [
+        {"id": "variants", "name": "Đủ các nhóm variant", "state": "ok" if not missing else "part" if len(missing) < total else "no",
+         "detail": f"{total - len(missing)}/{total}" + (f" · thiếu {', '.join(missing)}" if missing else "")},
+        {"id": "quality", "name": "Kiểm tra chất lượng trước khi đo", "state": share(smoke),
+         "detail": f"{smoke}/{n} version qua smoke test (lệch ≤ {SMOKE_PP} pp)" if n else none},
+        {"id": "repeats", "name": "Warm-up và 3 lần đo mỗi điểm", "state": share(full),
+         "detail": f"{full}/{n} version đo đủ ma trận" if n else none},
+        {"id": "calibration", "name": "Calibration không lấy từ test", "state": "no" if not int8 else "ok" if calib == len(int8) else "manual",
+         "detail": f"{calib}/{len(int8)} version INT8 ghi nguồn từ ảnh train" if int8 else "chưa có version INT8"},
+        {"id": "pruning", "name": "Pruning có kiến trúc nhỏ hơn", "state": "manual" if pruned else "no",
+         "detail": "cần bảng params / FLOPs trước và sau" if pruned else "chưa có version pruning"},
+        {"id": "trace", "name": "Số liệu truy vết được", "state": share(trace),
+         "detail": f"{trace}/{n} version có MLflow run và dữ liệu thô" if n else none},
+        {"id": "rerun", "name": "Người khác chạy lại được", "state": "manual", "detail": "cần biên bản chạy lại theo README"},
+        {"id": "report", "name": "Report và slides", "state": "manual", "detail": "report 10–20 trang, slides khoảng 30 trang"},
+    ]
+
+
+def conditions_section(versions: list[dict]) -> str:
+    rows, items = [], conditions(versions)
+    marks = {"ok": icon("check"), "part": icon("alert"), "no": icon("x"), "manual": icon("user")}
+    for c in items:
+        label = COND_STATE[c["state"]]
+        rows.append(f'<li class="{c["state"]}"><span class="cm" role="img" title="{label}" aria-label="{label}">{marks[c["state"]]}</span>'
+                    f'<b>{esc(c["name"])}</b><span class="cd2">{esc(c["detail"])}</span></li>')
+    n = sum(c["state"] == "ok" for c in items)
+    aside = f'<b>{n}/{len(items)}</b> đạt · <a href="{esc(HANDOFF_URL)}" title="Đối chiếu đầy đủ với Project Handbook">Chi tiết{icon("ext")}</a>'
+    return f'<section>{heading("Điều kiện nghiệm thu", aside, "conditions")}<ul class="panel conds" aria-labelledby="conditions">{"".join(rows)}</ul></section>'
 
 
 # ------------------------------------------------------------------ summary, flow, hardware
@@ -999,7 +1148,7 @@ def summary(serving: dict, pods: list[dict] | None, versions: list[dict], active
         act, act_sub = f'{sdot("warn")}GitHub lỗi', esc(gh_error)
     else:
         act = "Không có"
-        act_sub = (f'{run_badge(runs[0])}<a href="{esc(runs[0]["url"])}">{esc(run_title(runs[0]))}</a>'
+        act_sub = (f'{run_badge(runs[0])}<a href="{esc(run_url(runs[0]))}">{esc(run_title(runs[0]))}</a>'
                    f'{model_label(runs[0], selected, multi)}<span>{esc(ago(runs[0]["created"]))}</span>') if runs else "chưa chạy lần nào"
     if gh_error and (active or runs):
         act_sub += f'<span class="warn-i" title="{esc(gh_error)}">{icon("alert", "GitHub lỗi")}</span>'
@@ -1007,7 +1156,7 @@ def summary(serving: dict, pods: list[dict] | None, versions: list[dict], active
              (logo("mlflow", False), "Gắn với Triton" if off else "Model version", model, model_sub),
              (icon("target"), "Top-1 offline", perf, perf_sub),
              (logo("githubactions", False), "Tác vụ", act, act_sub), cost)
-    return '<div class="summary">' + "".join(
+    return '<div class="summary" id="triton">' + "".join(
         f'<div class="cell"><div class="k">{m}{k}</div><div class="v">{v}</div><div class="s">{s}</div></div>'
         for m, k, v, s in cells) + "</div>"
 
@@ -1029,11 +1178,27 @@ def job_block(d: dict, multi: bool = False, selected: str = "") -> str:
     rmodel = model_label(d, selected, multi)
     return (f'<div class="job"><div class="job-top">{mark}<b>{run_name(d)}</b>{rmodel}{who(d)}'
             f'<span class="job-sub" title="bắt đầu {esc(when(d["started"]))}">{icon("clock")}{esc(duration(d["started"]))}</span>'
-            f'<a class="job-link" href="{esc(d["url"])}">{logo("github", False)}Log</a></div>{body}</div>')
+            f'<a class="job-link" href="{esc(run_url(d))}">{icon("terminal")}Log</a></div>{body}</div>')
 
 
-def flow_panel(active: list[dict], stage: int, model: str, multi: bool = False) -> str:
-    return (f'<section>{heading("Luồng triển khai", "", "flow")}<div class="panel">{pipeline(stage, model)}'
+def power_button(serving: dict, can_trigger: bool, why_not: str, active: list[dict]) -> str:
+    """Turn Triton on (with the version pinned now) or off; nothing while the Deployment cannot be read."""
+    if "error" in serving or not serving.get("tag"):
+        return ""
+    on = not serving.get("replicas", 0)  # what the button does
+    going = any(d["workflow"] == "serve" for d in active)
+    why = why_not if not can_trigger else "Đang có yêu cầu bật / tắt chạy" if going else ""
+    wait = "\nĐang có tác vụ chạy: yêu cầu này chờ tới lượt." if active else ""
+    q = (f"Bật Triton với {safe(serving['tag'])}?\n\nGPU L4 chạy tới khi bạn tắt: khoảng $1/giờ. Sẵn sàng sau 5–10 phút.{wait}" if on else
+         f"Tắt Triton?\n\nNgừng phục vụ model; node GPU L4 tự tắt sau khoảng 10 phút.{wait}")
+    tip = why or ("Bật Triton và GPU L4 (khoảng $1/giờ tới khi tắt)" if on else "Tắt Triton, trả GPU L4")
+    return (f'<form class="pw" method="post" action="actions/serve" data-confirm="{esc(q)}">'
+            f'<input type="hidden" name="action" value="{"on" if on else "off"}">'
+            f'<button class="btn"{" disabled" if why else ""} title="{esc(tip)}">{icon("power")}<span>{"Bật" if on else "Tắt"} Triton</span></button></form>')
+
+
+def flow_panel(active: list[dict], stage: int, model: str, multi: bool = False, aside: str = "") -> str:
+    return (f'<section>{heading("Luồng triển khai", aside, "flow")}<div class="panel">{pipeline(stage)}'
             f'{"".join(job_block(d, multi, model) for d in active)}</div></section>')
 
 
@@ -1426,7 +1591,7 @@ def version_row(mv: dict, ctx: dict) -> str:
     last = ctx["last"].get((mv["model"], v))
     if last and last["conclusion"] not in ("success", "cancelled", "skipped") and (
             last["workflow"] == "release" or (parse_time(last["created"]) or EPOCH) > (parse_time(t.get("benchmark.at")) or EPOCH)):
-        pills.append(f'<a class="pill bad" href="{esc(last["url"])}" title="{esc(run_title(last))} lỗi · {esc(when(last["created"]))}">'
+        pills.append(f'<a class="pill bad" href="{esc(run_url(last))}" title="{esc(run_title(last))} lỗi · {esc(when(last["created"]))}">'
                      f'{icon("x")}{esc(WF_LABEL.get(last["workflow"], ""))} lỗi</a>')
 
     top1, tp = num(t.get("offline_top1_accuracy")), num(t.get("benchmark.max_images_per_s"))
@@ -1520,8 +1685,8 @@ def actions(mv: dict, ctx: dict) -> str:
     t, v, model = mv["tags"], mv["version"], mv["model"]
     busy = ctx["busy"].get((model, v))
     if busy:
-        return (f'<div class="btns"><a class="btn" href="{esc(busy["url"])}" aria-label="Log {esc(run_title(busy))}">'
-                f'{logo("github", False)}<span>Log</span></a></div>')
+        return (f'<div class="btns"><a class="btn" href="{esc(run_url(busy))}" aria-label="Log {esc(run_title(busy))}">'
+                f'{icon("terminal")}<span>Log</span></a></div>')
     named = MODEL_RE.match(model) is not None
     clash = clashes(mv, ctx["owners"])
     if not ctx["can_trigger"]:
@@ -1815,13 +1980,13 @@ def timeline(runs: list[dict], gh_error: str | None, multi: bool = False, select
     for d in runs[:HISTORY_N]:
         active = d["status"] in ACTIVE_STATUSES
         dur = duration(d["started"]) if active else duration(d["started"], d["updated"])
-        name = (f'<a class="rn" href="{esc(d["url"])}" title="Mở log trên GitHub">{icon(WF_ICON.get(d["workflow"], "gauge"))}'
+        name = (f'<a class="rn" href="{esc(run_url(d))}" title="Các bước và log">{icon(WF_ICON.get(d["workflow"], "gauge"))}'
                 f'{esc(WF_LABEL.get(d["workflow"], d["title"]))}</a>')
         if d["version"] is not None:
             if d.get("model") and d["model"] in (names or ()):
                 target, tip = page_url(d["model"], f'mv-{d["version"]}'), f'Xem dòng v{d["version"]}'
             else:  # a model this account cannot see (or no longer registered): the run itself
-                target, tip = d["url"], "Mở log trên GitHub (model không có trong registry bạn xem được)"
+                target, tip = run_url(d), "Các bước và log (model không có trong registry bạn xem được)"
             name += f' <a href="{esc(target)}" title="{esc(tip)}">v{d["version"]}</a>'
         name += model_label(d, selected, multi)
         est = run_estimate(d)
@@ -2144,6 +2309,21 @@ details.msw{position:relative}
 a.btn{color:var(--fg)}
 .btn:disabled{opacity:.45;cursor:not-allowed;border-color:var(--line-2);background:var(--surface)}.btn:disabled .ic{color:inherit}
 .btn.sending{opacity:.6;cursor:progress}
+.pw{margin:0}.pw .i-power{color:var(--accent)}
+.conds{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.conds li{display:grid;grid-template-columns:20px minmax(0,1fr);column-gap:10px;align-items:start;padding:10px 16px;border-top:1px solid var(--line);font-size:13px}
+.conds li:nth-child(-n+2){border-top:0}.conds li:nth-child(even){border-left:1px solid var(--line)}
+.conds b{font-weight:500}.cd2{grid-column:2;color:var(--muted);font-size:12px}.cm .ic{width:18px;height:18px}
+.conds .ok .cm{color:var(--ok)}.conds .part .cm{color:var(--warn)}.conds .no .cm{color:var(--bad)}.conds .manual .cm{color:var(--faint)}
+.runmeta{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;font-size:13px;color:var(--muted);padding:12px 16px}
+.runmeta .ic{width:15px;height:15px}.run-steps{padding:0 16px 14px}.run-steps .checklist{margin-top:0}
+.logbox{margin:0;padding:14px 16px;max-height:70vh;overflow:auto;font:12px/1.55 MONO;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+.logbox .err{color:var(--bad)}
+.aside a .i-ext{width:13px;height:13px;margin-left:3px}
+.msw.cli summary .ic{transform:none!important;width:16px;height:16px}
+.clibox{position:absolute;z-index:20;top:calc(100% + 6px);right:0;width:max-content;max-width:calc(100vw - 32px);padding:12px 14px;font-size:12px;
+color:var(--muted);background:var(--surface);border:1px solid var(--line-2);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,.16)}
+.clibox pre{margin:0 0 8px;padding:10px 12px;background:var(--surface-2);color:var(--fg);font:12px/1.7 MONO;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
 .btn:focus-visible,.cd:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
 /* running job */
@@ -2259,8 +2439,10 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
   .node::after{top:20px;left:calc(50% + 26px);right:calc(-50% + 26px)}.nl{font-size:11px}
   .job{padding:12px 14px}.checklist{flex-direction:column;gap:6px}
   .charts{grid-template-columns:1fr}
+  .clibox{right:auto;left:0}
+  .conds{grid-template-columns:1fr}.conds li:nth-child(2){border-top:1px solid var(--line)}.conds li:nth-child(even){border-left:0}
   .only-wide{display:none!important}.only-narrow{display:block!important}
-  .tw table:not(.versions){min-width:480px}
+  .tw table:not(.versions):not(.models){min-width:480px}
   .history .whocell,.history th:nth-child(3){display:none}
   .history td:nth-child(2){white-space:normal}.history .rmodel{display:block;margin:2px 0 0 25px}
   .chart figcaption{flex-direction:column;gap:0}
@@ -2269,7 +2451,7 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
   .chart .only-narrow .pl{font-size:21px}.ln{stroke-width:2.25}
   .btn,.keep{height:44px}.keep{width:44px}
   .vnum{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
-  .msw summary{min-height:44px}.msw li a{min-height:44px}
+  .msw:not(.cli) summary{min-height:44px}.lbtn{height:36px}.msw li a{min-height:44px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 """.replace("MONO", MONO).replace("SANS", SANS)
@@ -2293,11 +2475,12 @@ document.querySelectorAll("form[data-confirm]").forEach(function(f){
     if(b){b.classList.add("sending");var s=b.querySelector("span");if(s)s.textContent="Đang gửi…"}
   });
 });
-var msw=document.querySelector("details.msw");
-if(msw){
+var lb=document.querySelector(".logbox");
+if(lb)lb.scrollTop=lb.scrollHeight;
+document.querySelectorAll("details.msw").forEach(function(msw){
   document.addEventListener("click",function(e){if(msw.open&&!msw.contains(e.target))msw.open=false});
   document.addEventListener("keydown",function(e){if(e.key==="Escape"&&msw.open){msw.open=false;msw.querySelector("summary").focus()}});
-}
+});
 var every=parseInt(document.body.dataset.refresh||"0",10),cd=document.getElementById("countdown");
 if(every>0&&cd){
   var left=every,label=cd.querySelector("span"),paused=false;
@@ -2347,7 +2530,7 @@ SECURITY_HEADERS = {
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.update(SECURITY_HEADERS)
-    if response.headers.get("content-type", "").startswith("text/html"):
+    if request.url.path not in ("/healthz", "/apollo.py"):  # everything else needs a login
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -2376,10 +2559,11 @@ def stack(card: dict | None) -> str:
     return '<div class="stack">' + "".join(f'<span title="{esc(tip)}">{m}{esc(label)}</span>' for m, label, tip in items) + "</div>"
 
 
-OK_TEXT = {"release": "Đã gửi Release", "benchmark": "Đã gửi Benchmark"}
+OK_TEXT = {"release": "Đã gửi Release", "benchmark": "Đã gửi Benchmark", "on": "Đã gửi yêu cầu bật Triton",
+           "off": "Đã gửi yêu cầu tắt Triton"}
 ERR_TEXT = {"token": "Chỉ xem: Portal chưa có GitHub token", "denied": "Tài khoản này chỉ được xem",
-            "mlflow": "Không đọc được MLflow, thử lại sau", "dup": "Version này đang chạy tác vụ đó rồi",
-            "github": "GitHub từ chối yêu cầu", "network": "Không gọi được GitHub, thử lại sau",
+            "mlflow": "Không đọc được MLflow, thử lại sau", "dup": "Tác vụ này đang chạy hoặc đang chờ rồi",
+            "github": "GitHub từ chối yêu cầu", "github_read": "Không đọc được GitHub, thử lại sau", "network": "Không gọi được GitHub, thử lại sau",
             "dataset": "Benchmark hiện chỉ đo được model CIFAR-10 (3×32×32, 10 lớp)",
             "clash": "model_version_id của version này trùng với model khác: đăng ký lại với ID khác"}
 
@@ -2395,6 +2579,75 @@ def flash_html(flash: dict, can_trigger: bool, why_not: str, model: str = "") ->
     if not can_trigger and flash["err"] not in ("token", "denied"):
         out += f'<div class="flash info">{icon("lock")}<b>Chế độ chỉ xem</b><span class="muted">{esc(why_not)}</span></div>'
     return out
+
+
+def page_top(title: str, user: str, body_attr: str = "", home: str = "") -> str:
+    """<head> and the top bar, shared by every page; `home` leads back to / from a page below it."""
+    nav = "".join(f'<a href="{esc(url)}" title="{label}" aria-label="{label}">{logo(slug, False)}<span>{short}</span></a>'
+                  for url, slug, label, short in ((MLFLOW_PUBLIC_URL, "mlflow", "MLflow", "MLflow"),
+                                                  (GRAFANA_URL, "grafana", "Grafana", "Grafana"),
+                                                  (ARGOCD_URL, "argo", "Argo CD", "Argo CD"),
+                                                  (f"https://github.com/{GITHUB_REPO}/actions", "github", "GitHub Actions", "Actions")))
+    brand = f'{MARK}Apollo<em>Model Portal</em>'
+    brand = f'<a class="brand" href="{esc(home)}">{brand}</a>' if home else f'<div class="brand">{brand}</div>'
+    return f"""<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{esc(title)} · Apollo Model Portal</title><link rel="icon" href="{FAVICON}">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<script>{THEME_JS}</script><style>{CSS}</style></head><body{body_attr}>
+<header class="top"><div class="wrap top-in">
+{brand}
+<nav class="links" aria-label="Công cụ">{nav}</nav>
+<div class="me"><span class="uname" title="Đăng nhập bằng tài khoản MLflow">{icon("user")}<span>{esc(user)}</span></span><button id="theme" class="tbtn" type="button" title="Sáng / tối" aria-label="Đổi giao diện sáng / tối">{icon("moon")}{icon("sun")}</button></div>
+</div></header>
+"""
+
+
+PORTAL_URL = os.environ.get("PORTAL_URL", "https://portal.3-39-32-158.sslip.io")
+
+
+def cli_menu() -> str:
+    """How to drive the portal from a terminal: the three commands to copy."""
+    return (f'<details class="msw cli"><summary class="lbtn" title="Dùng Portal từ terminal">{icon("terminal")}CLI</summary>'
+            f'<div class="clibox"><pre>curl -fsSLO {esc(PORTAL_URL)}/apollo.py\npython3 apollo.py login\npython3 apollo.py --help</pre>'
+            f'<a href="apollo.py" download>Tải apollo.py</a> · đăng nhập bằng tài khoản MLflow</div></details>')
+
+
+def countdown_button(refresh: int) -> str:
+    return (f'<button id="countdown" class="cd" type="button" aria-pressed="false" title="Tạm dừng tự cập nhật">'
+            f'{icon("refresh")}{icon("pause")}<span>{refresh} s</span>{vh("tự cập nhật")}</button>') if refresh else ""
+
+
+ERR_LINE = re.compile(r"^(\[[\w-]*\] )?\s*(##\[error\]|error\b|fatal\b|traceback\b|\w+(Error|Exception):)", re.I)
+
+
+def render_run(user: str, d: dict, lines: list[str], source: str, error: str | None) -> str:
+    """One run: its steps and its log, so nobody has to open GitHub."""
+    active = d["status"] in ACTIVE_STATUSES
+    refresh = REFRESH_S if active else 0
+    dur = duration(d["started"]) if active else duration(d["started"], d["updated"])
+    est = run_estimate(d)
+    steps = "".join(f'<li class="{st}" title="{esc(tip)}"><span class="ck">{CHECK_MARK[st]}</span>{esc(label)}{vh(f" ({STEP_WORD[st]})")}</li>'
+                    for label, st, _, tip in checklist(d.get("steps", [])))
+    meta = "".join(f"<span>{x}</span>" for x in (
+        f"{run_badge(d)} {esc(run_state(d)[1])}", esc(d["model"]) if d.get("model") else "", who(d),
+        f'{icon("calendar")} {esc(when(d["created"]))}', f'{icon("clock")} {esc(dur)}' if dur else "",
+        f'{icon("coin")} ≈ {usd(est)}' if est else "") if x)
+    shown = lines[-1500:]
+    if shown:
+        body = ('<pre class="logbox" tabindex="0" aria-label="Log">' + "\n".join(
+            f'<span class="err">{esc(x)}</span>' if ERR_LINE.search(x) else esc(x) for x in shown) + "</pre>")
+    else:
+        body = f'<p class="empty">{esc(error or ("Chưa có log: tác vụ đang chờ hoặc đang chuẩn bị." if active else "Log trống."))}</p>'
+    aside = " · ".join(x for x in ("trực tiếp từ Job trên EKS" if source == "loki" and shown else "",
+                                   f"{len(shown)} dòng cuối / {len(lines)}" if len(lines) > len(shown) else f"{len(shown)} dòng" if shown else "",
+                                   f'<a href="{d["id"]}/log">Tải log</a>' if shown else "") if x)
+    return page_top(run_title(d), user, f' data-refresh="{refresh}"' if refresh else "", home="../") + f"""<main class="wrap">
+<div class="page-head"><div><h1>{esc(run_title(d))}</h1><div class="stack"><a href="../#history-h">← Về Portal</a></div></div>
+<div class="head-r">{countdown_button(refresh)}<a class="lbtn" href="{esc(d["url"])}">{logo("github", False)}GitHub{icon("ext")}</a></div></div>
+<section><div class="panel"><div class="runmeta">{meta}</div>{f'<div class="run-steps"><ol class="checklist">{steps}</ol></div>' if steps else ""}</div></section>
+<section>{heading("Log", aside, "log")}<div class="panel">{body}</div></section>
+</main><script>{PAGE_JS}</script></body></html>"""
 
 
 def render(user: str, data: dict, flash: dict) -> str:
@@ -2421,39 +2674,23 @@ def render(user: str, data: dict, flash: dict) -> str:
            "base": baseline_ref(versions), "last": last_finished(runs), "model": model, "multi": multi,
            "owners": owners_of(every), "dataset": card["dataset"] if card else ""}
 
-    countdown = (f'<button id="countdown" class="cd" type="button" aria-pressed="false" title="Tạm dừng tự cập nhật">'
-                 f'{icon("refresh")}{icon("pause")}<span>{refresh} s</span>{vh("tự cập nhật")}</button>') if refresh else ""
+    countdown = countdown_button(refresh)
     refresh_attr = f' data-refresh="{refresh}"' if refresh else ""
-    gh = f"https://github.com/{esc(GITHUB_REPO)}"
     registry_error = data["registry_error"]
-    nav = "".join(f'<a href="{esc(url)}" title="{label}" aria-label="{label}">{logo(slug, False)}<span>{short}</span></a>'
-                  for url, slug, label, short in ((MLFLOW_PUBLIC_URL, "mlflow", "MLflow", "MLflow"),
-                                                  (GRAFANA_URL, "grafana", "Grafana", "Grafana"),
-                                                  (ARGOCD_URL, "argo", "Argo CD", "Argo CD"),
-                                                  (f"{gh}/actions", "github", "GitHub Actions", "Actions")))
     today = datetime.now(UTC).date()  # AWS bills by UTC day and month
     rate = billing.hourly(data["nodes"], data["volumes"])
     body = (summary(serving, data["pods"], every, active, runs, data["gh_error"], pending,
                     cost_cell(data["bill"], rate, today), multi, model)
-            + flow_panel(active, current_stage(active), model, multi)
+            + flow_panel(active, current_stage(active), model, multi, power_button(serving, can_trigger, why_not, active))
             + hardware_section(data["gpu"], data["nodes"], poll=not refresh)
             + cost_section(data["bill"], data["nodes"], data["volumes"], data["gpu"], today)
-            + ("" if registry_error else models_section(models, model, ctx) + plan_progress(versions, model))
+            + ("" if registry_error else models_section(models, model, ctx) + plan_progress(versions, model)
+               + conditions_section(versions))
             + versions_table(versions, ctx, registry_error)
             + ("" if registry_error else charts(versions, data["metrics"])))
-    return f"""<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{esc(model)} · Apollo Model Portal</title><link rel="icon" href="{FAVICON}">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-<script>{THEME_JS}</script><style>{CSS}</style></head><body{refresh_attr}>
-<header class="top"><div class="wrap top-in">
-<div class="brand">{MARK}Apollo<em>Model Portal</em></div>
-<nav class="links" aria-label="Công cụ">{nav}</nav>
-<div class="me"><span class="uname" title="Đăng nhập bằng tài khoản MLflow">{icon("user")}<span>{esc(user)}</span></span><button id="theme" class="tbtn" type="button" title="Sáng / tối" aria-label="Đổi giao diện sáng / tối">{icon("moon")}{icon("sun")}</button></div>
-</div></header>
-<main class="wrap">
+    return page_top(model, user, refresh_attr) + f"""<main class="wrap">
 <div class="page-head"><div>{model_switcher(models, model)}{stack(card)}</div>
-<div class="head-r">{countdown}<a class="lbtn" href="{esc(mlflow_model_url(model))}">{logo("mlflow", False)}MLflow{icon("ext")}</a></div></div>
+<div class="head-r">{countdown}{cli_menu()}<a class="lbtn" href="{esc(mlflow_model_url(model))}">{logo("mlflow", False)}MLflow{icon("ext")}</a></div></div>
 {flash_html(flash, can_trigger, why_not, model if multi or registry_error or model != REGISTERED_MODEL else "")}{body}
 <section>{heading("Lịch sử chạy", "giờ Việt Nam (UTC+7)", "history-h")}<div class="panel tw"><table class="history" aria-labelledby="history-h">
 <thead><tr><th>{vh("Kết quả")}</th><th>Tác vụ</th><th>Người chạy</th><th>Lúc</th><th class="n">Thời lượng</th><th class="n" title="{esc(RUN_COST_TIP)}">Chi phí</th></tr></thead>
@@ -2539,39 +2776,78 @@ def hardware_fragment(creds: HTTPBasicCredentials = Depends(current_user)) -> st
             + cost_now(rate, nodes, (gpu.get("history") or {}).get("hours"), billed=billing.bill().get("connected", False)))
 
 
-def _trigger(workflow: str, model: str, version: int, creds: HTTPBasicCredentials,
-             extra: dict | None = None) -> RedirectResponse:
-    def back(**q) -> RedirectResponse:  # the routes live under /actions/: "../" is the page, also behind a path prefix
-        return RedirectResponse("../?" + urlencode(q), status_code=303)
-
+def request_run(workflow: str, creds: HTTPBasicCredentials, model: str = "", version: int = 0, extra: dict | None = None) -> None:
+    """Send one request to GitHub Actions after every check the page and the API share; raises Refused otherwise."""
+    if not may_trigger(creds.username):
+        raise Refused("denied")
+    if not github_token():
+        raise Refused("token")
+    by, extra = f"portal:{creds.username}", extra or {}
+    if workflow == "serve":
+        runs, _ = collect_runs()
+        if any(d["workflow"] == "serve" and d["action"] == extra["action"] and d["status"] in ACTIVE_STATUSES for d in runs):
+            raise Refused("dup")
+        dispatch("serve", {"action": extra["action"], "requested_by": by})
+        log.info("dispatch serve %s by %s", extra["action"], creds.username)
+        return
     if not MODEL_RE.match(model):  # it goes into an MLflow filter and the workflow refuses anything else
         raise HTTPException(404, "Tên model không hợp lệ")
-    if not may_trigger(creds.username):
-        return back(m=model, e="denied")
-    if not github_token():
-        return back(m=model, e="token")
     try:
         target = next((mv for mv in model_versions(creds, model) if mv["version"] == version), None)
         if target is None:
             raise HTTPException(404, f"{model} v{version} không có trong registry")
         if workflow == "benchmark" and bench_mismatch(target["tags"]):
-            return back(m=model, e="dataset", v=version)
+            raise Refused("dataset")
         if mvid_of(target) and clashes(target, owners_of([mv for m in registry(creds) for mv in m["versions"]])):
-            return back(m=model, e="clash", v=version)
+            raise Refused("clash")
     except (httpx.HTTPError, ValueError, KeyError) as e:
         log.warning("MLflow registry during %s: %s", workflow, e)
-        return back(m=model, e="mlflow")
+        raise Refused("mlflow") from e
     runs, _ = collect_runs()
     if any(d["model"] == model and d["version"] == version and d["workflow"] == workflow and d["status"] in ACTIVE_STATUSES
            for d in runs):
-        return back(m=model, e="dup", v=version)
-    inputs = {"model_name": model, "model_version": str(version), "requested_by": f"portal:{creds.username}", **(extra or {})}
-    try:
-        dispatch(workflow, inputs)
-    except Refused as r:
-        return back(m=model, e=r.code, **({"s": r.status} if r.status else {}))
+        raise Refused("dup")
+    dispatch(workflow, {"model_name": model, "model_version": str(version), "requested_by": by, **extra})
     log.info("dispatch %s %s v%s by %s", workflow, model, version, creds.username)
+
+
+def _trigger(workflow: str, model: str, version: int, creds: HTTPBasicCredentials,
+             extra: dict | None = None) -> RedirectResponse:
+    def back(**q) -> RedirectResponse:  # the routes live under /actions/: "../" is the page, also behind a path prefix
+        return RedirectResponse("../?" + urlencode(q), status_code=303)
+
+    if not MODEL_RE.match(model):
+        raise HTTPException(404, "Tên model không hợp lệ")
+    try:
+        request_run(workflow, creds, model, version, extra)
+    except Refused as r:
+        return back(m=model, e=r.code, **({"v": version} if r.code in ("dataset", "clash", "dup") else {}),
+                    **({"s": r.status} if r.status else {}))
     return back(m=model, ok=workflow, v=version, t=int(time.time()))
+
+
+@app.get("/runs/{run_id}", response_class=HTMLResponse)
+def run_page(run_id: int, creds: HTTPBasicCredentials = Depends(current_user)) -> str:
+    d = find_run(run_id)
+    return render_run(creds.username, d, *run_log(d))
+
+
+@app.get("/runs/{run_id}/log", response_class=PlainTextResponse)
+def run_log_text(run_id: int, creds: HTTPBasicCredentials = Depends(current_user)) -> PlainTextResponse:
+    lines, _, error = run_log(find_run(run_id))
+    if error:
+        raise HTTPException(502, error)
+    return PlainTextResponse("\n".join(lines) + "\n", headers={"Content-Disposition": f'attachment; filename="run-{run_id}.log"'})
+
+
+def find_run(run_id: int) -> dict:
+    try:
+        d = run_info(run_id)
+    except Refused as r:
+        raise HTTPException(502, ERR_TEXT[r.code]) from r
+    if d is None:
+        raise HTTPException(404, "Không có lần chạy này")
+    return d
 
 
 @app.post("/actions/release", dependencies=[Depends(same_origin)])
@@ -2584,3 +2860,19 @@ def release(version: int = Form(...), model: str = Form(REGISTERED_MODEL),
 def benchmark(version: int = Form(...), model: str = Form(REGISTERED_MODEL), keep_serving: str = Form("false"),
               creds: HTTPBasicCredentials = Depends(current_user)) -> RedirectResponse:
     return _trigger("benchmark", model, version, creds, {"keep_serving": "true" if keep_serving == "true" else "false"})
+
+
+@app.post("/actions/serve", dependencies=[Depends(same_origin)])
+def serve(action: str = Form(...), creds: HTTPBasicCredentials = Depends(current_user)) -> RedirectResponse:
+    if action not in SERVE_TITLE:
+        raise HTTPException(400, "Chỉ có on hoặc off")
+    try:
+        request_run("serve", creds, extra={"action": action})
+    except Refused as r:
+        return RedirectResponse("../?" + urlencode({"e": r.code, **({"s": r.status} if r.status else {})}), status_code=303)
+    return RedirectResponse("../?" + urlencode({"ok": action, "t": int(time.time())}), status_code=303)
+
+
+import api  # noqa: E402 - it reads this module's functions, so it comes last
+
+app.include_router(api.router)
