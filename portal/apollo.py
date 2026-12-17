@@ -332,6 +332,34 @@ def cmd_power(a) -> None:
     send(a, "/api/serve", {"action": a.cmd}, q, lambda r: r["workflow"] == "serve" and r["action"] == a.cmd)
 
 
+def cmd_training(a) -> None:
+    def show(d: dict) -> None:
+        if d["error"]:
+            raise Fail(d["error"])
+        data = d["data"]
+        if data:
+            c, ok = data["counts"], sum(x["ok"] for x in data["checks"])
+            print(f"Dữ liệu {clean(data['version'])}: {c.get('train', 0):,} train, {c.get('validation', 0):,} validation, {c.get('test', 0):,} test"
+                  f" · {ok}/{len(data['checks'])} kiểm tra đạt")
+        else:
+            print("Chưa có version dữ liệu nào. Tạo: apollo data")
+        words = {"registered": "đã đăng ký", "rejected": "không qua cổng", "trial": "chạy thử", "running": "đang train", "failed": "lỗi"}
+        table(["KẾT QUẢ", "SEED", "EPOCH", "TOP-1", "DỮ LIỆU", "MODEL", "RUN MLFLOW"],
+              [[words.get(r["state"], r["state"]), r["seed"] or None, f"{r['epoch']}/{r['epochs'] or '?'}", fmt(r["top1"], ".2%"),
+                r["data"] or None, r["model_version_id"] or None, r["run_id"]] for r in d["runs"]])
+    emit(a, call("/api/training"), show)
+
+
+def cmd_data(a) -> None:
+    send(a, "/api/data", {}, "Tải CIFAR-10, kiểm tra và lưu version dữ liệu? Vài phút, không dùng GPU.", lambda r: r["workflow"] == "data")
+
+
+def cmd_train(a) -> None:
+    what = "3 epoch, không đăng ký" if a.mode == "trial" else "100 epoch, đăng ký nếu qua cổng chất lượng"
+    send(a, "/api/train", {"mode": a.mode, "seed": a.seed}, f"Train baseline với seed {a.seed}? {what}. Chạy trên GPU L4, khoảng $1/giờ.",
+         lambda r: r["workflow"] == "train" and r["action"] == a.mode)
+
+
 def cmd_compress(a) -> None:
     send(a, "/api/compress", {"variant": a.variant},
          f"Tạo {a.variant} từ baseline và đăng ký vào MLflow? Chạy trên GPU L4, khoảng $1/giờ (distilled và all mất khoảng 2 giờ).",
@@ -403,6 +431,11 @@ def parser() -> argparse.ArgumentParser:
     p = add("benchmark", "Đo trên GPU L4", model=True, action=True)
     p.add_argument("version", type=int)
     p.add_argument("--keep", action="store_true", help="giữ GPU chạy sau khi đo")
+    add("training", "Version dữ liệu đang dùng và các lần train")
+    add("data", "Tải, kiểm tra và lưu version dữ liệu", action=True)
+    p = add("train", "Train baseline trên GPU L4", action=True)
+    p.add_argument("mode", choices=["trial", "full"], help="trial: 3 epoch, không đăng ký; full: 100 epoch")
+    p.add_argument("--seed", type=int, default=42)
     add("compress", "Tạo biến thể từ baseline trên GPU L4", action=True).add_argument(
         "variant", choices=["fp16", "int8", "pruned", "distilled", "all"])
     add("on", "Bật Triton với version đang gắn", action=True)
@@ -427,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
 
 COMMANDS = {"login": cmd_login, "logout": cmd_logout, "status": cmd_status, "models": cmd_models, "versions": cmd_versions,
             "check": cmd_check, "cost": cmd_cost, "runs": cmd_runs, "log": cmd_log, "watch": cmd_watch, "register": cmd_register,
-            "compress": cmd_compress, "release": cmd_release, "benchmark": cmd_benchmark, "on": cmd_power, "off": cmd_power}
+            "training": cmd_training, "data": cmd_data, "train": cmd_train, "compress": cmd_compress, "release": cmd_release, "benchmark": cmd_benchmark, "on": cmd_power, "off": cmd_power}
 
 if __name__ == "__main__":
     sys.exit(main())

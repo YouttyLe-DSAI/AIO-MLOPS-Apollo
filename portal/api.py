@@ -17,10 +17,11 @@ from fastapi.security import HTTPBasicCredentials
 
 import app as portal
 import billing
+import training
 
 router = APIRouter()
 CLI = Path(__file__).with_name("apollo.py")
-STATUS = {"denied": 403, "token": 503, "mlflow": 503, "dataset": 422, "clash": 409, "dup": 409}  # else 502: GitHub
+STATUS = {"denied": 403, "token": 503, "mlflow": 503, "dataset": 422, "clash": 409, "dup": 409, "building": 409}  # else 502: GitHub
 
 
 def api_client(x_apollo_client: str = Header("")) -> None:
@@ -169,6 +170,24 @@ def release(model: str = Body(portal.REGISTERED_MODEL), version: int = Body(...)
 def benchmark(model: str = Body(portal.REGISTERED_MODEL), version: int = Body(...), keep_serving: bool = Body(False),
               creds: HTTPBasicCredentials = Depends(portal.current_user)) -> JSONResponse:
     return send("benchmark", creds, model=model, version=version, extra={"keep_serving": "true" if keep_serving else "false"})
+
+
+@router.get("/api/training")
+def trained(creds: HTTPBasicCredentials = Depends(portal.current_user)) -> dict:
+    return training.load(creds)
+
+
+@router.post("/api/data", dependencies=[Depends(api_client)])
+def check_data(creds: HTTPBasicCredentials = Depends(portal.current_user)) -> JSONResponse:
+    return send("data", creds)
+
+
+@router.post("/api/train", dependencies=[Depends(api_client)])
+def train(mode: str = Body(...), seed: int = Body(42, ge=0, le=999999),
+          creds: HTTPBasicCredentials = Depends(portal.current_user)) -> JSONResponse:
+    if mode not in portal.TRAIN:
+        raise HTTPException(400, f"Chỉ có {', '.join(portal.TRAIN)}")
+    return send("train", creds, extra={"mode": mode, "seed": str(seed)})
 
 
 @router.post("/api/compress", dependencies=[Depends(api_client)])

@@ -74,7 +74,7 @@ PORTAL_ADMINS = frozenset(u.strip() for u in os.environ.get("PORTAL_ADMINS", "")
 GIT_SHA = os.environ.get("GIT_SHA", "")  # the commit this image was built from
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 WORKFLOWS = {"release": "release.yml", "benchmark": "benchmark.yml", "serve": "serve.yml",
-             "compress": "compress.yml"}
+             "compress": "compress.yml", "data": "data.yml", "train": "train.yml"}
 WF_LABEL = {"release": "Release", "benchmark": "Benchmark"}
 ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "requested", "pending"}
 CONCURRENCY = (1, 2, 4, 8, 16, 32)  # benchmark matrix (infra/benchmark/benchmark.yaml)
@@ -430,8 +430,8 @@ def recent_runs(workflow: str) -> tuple[list[dict], str | None]:
         dev.remember_expiry(getattr(r, "headers", None))
         if r.status_code == 200:
             runs = r.json().get("workflow_runs", [])
-        elif r.status_code == 404 and workflow == "compress":
-            runs = []  # compress.yml is not on main yet
+        elif r.status_code == 404 and workflow in ("data", "train"):
+            runs = []  # these files are not on main yet
         else:
             error = github_error(r.status_code)
     except (httpx.HTTPError, ValueError) as e:
@@ -478,6 +478,11 @@ COMPRESS_RE = re.compile(r"^compress (?P<action>all|fp16|int8|pruned|distilled)(
 # What compress.yml builds from the baseline: name and time on the L4 (run of 2026-12-17, plus a few minutes to start the GPU)
 COMPRESS = {"fp16": ("FP16", "khoảng 5 phút"), "int8": ("INT8", "khoảng 10 phút"), "pruned": ("Pruning", "khoảng 10 phút"),
             "distilled": ("Distillation", "khoảng 2 giờ, gồm train teacher ResNet-50"), "all": ("Tất cả", "khoảng 2 giờ")}
+TRAIN_RE = re.compile(r"^train (?P<action>trial|full) seed (?P<seed>\d+)(?: \((?P<by>[^)]*)\))?$")
+TRAIN = {"trial": ("Chạy thử", "3 epoch"), "full": ("Đầy đủ", "100 epoch")}
+DATA_RE = re.compile(r"^(?P<action>data)(?: \((?P<by>[^)]*)\))?$")
+ACTION_RE = {"serve": SERVE_RE, "compress": COMPRESS_RE, "train": TRAIN_RE, "data": DATA_RE}
+BUILDS = ("compress", "train")  # workflows that make a model on the L4: one at a time (concurrency group compress-dev)
 TITLE_RE = re.compile(r"^(?P<wf>release|benchmark) (?P<model>\S+) v(?P<ver>\d+)(?: \((?P<by>[^)]*)\))?$")
 
 
@@ -485,9 +490,10 @@ def describe(workflow: str, r: dict) -> dict:
     """A GitHub run in the portal's terms; run-name is '<workflow> <model> v<N> (<requested_by>)'."""
     title = r.get("display_title") or r.get("name") or workflow
     m = TITLE_RE.match(title)
-    sv = SERVE_RE.match(title) if workflow == "serve" else COMPRESS_RE.match(title) if workflow == "compress" else None
+    sv = ACTION_RE[workflow].match(title) if workflow in ACTION_RE else None
     if sv:
-        title = SERVE_TITLE[sv["action"]] if workflow == "serve" else f'Tạo {COMPRESS[sv["action"]][0]}'
+        title = {"serve": lambda: SERVE_TITLE[sv["action"]], "compress": lambda: f'Tạo {COMPRESS[sv["action"]][0]}',
+                 "train": lambda: f'Train {TRAIN[sv["action"]][0].lower()} · seed {sv["seed"]}', "data": lambda: "Kiểm tra dữ liệu"}[workflow]()
     actor = (r.get("triggering_actor") or r.get("actor") or {}).get("login", "")
     attempt = r.get("run_attempt")
     return {"id": r.get("id"), "attempt": attempt if isinstance(attempt, int) and attempt > 0 else 1,
@@ -559,7 +565,7 @@ def run_log(d: dict) -> tuple[list[str], str, str | None]:
 
 
 def live_log(d: dict) -> tuple[list[str], str]:
-    # A compress Job may run next to a release or a benchmark, so each run only reads its own containers.
+    # A model may be built next to a release or a benchmark, so each run only reads its own containers.
     # GitHub's run_started_at counts the time in the queue, when the Jobs still belong to the run before: use the first step
     begun = [t for st in d.get("steps") or [] if (t := parse_time(st.get("started_at")))]
     if not begun:
@@ -567,7 +573,8 @@ def live_log(d: dict) -> tuple[list[str], str]:
     start = min(begun)
     try:
         r = httpx.get(f"{LOKI_URL}/loki/api/v1/query_range", timeout=httpx.Timeout(6.0, connect=2.0),
-                      params={"query": '{namespace="release", container%s"compress"}' % ("=" if d["workflow"] == "compress" else "!="), "start": str(int(start.timestamp()) * 10**9), "limit": 500,
+                      params={"query": '{namespace="release", container%s}' % (
+                                  f'="{d["workflow"]}"' if d["workflow"] in ("compress", "data", "train") else '!~"compress|data|train"'), "start": str(int(start.timestamp()) * 10**9), "limit": 500,
                               "direction": "backward"})
         streams = r.json().get("data", {}).get("result", []) if r.status_code == 200 else []
     except (httpx.HTTPError, ValueError) as e:
@@ -761,7 +768,7 @@ ICONS = {
     "server": ('<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/>'
                '<path d="M8 7.5h.01M8 16.5h.01"/>'),
 }
-WF_ICON = {"release": "rocket", "benchmark": "gauge", "serve": "power", "compress": "layers"}
+WF_ICON = {"release": "rocket", "benchmark": "gauge", "serve": "power", "compress": "layers", "data": "images", "train": "flask"}
 
 
 def icon(name: str, label: str = "") -> str:
@@ -892,16 +899,18 @@ def heading(title: str, aside: str = "", anchor: str = "") -> str:
 # details (tooltip), pipeline stage (FLOW_NODES). Steps before the first of these fold into "Chuẩn bị";
 # the rest are hidden.
 MAIN_STEPS = (
-    ("Build TensorRT Engine", "Build engine", "Build TensorRT engine và image Serving trên GPU L4, đẩy lên ECR", 2),
-    ("Release the Model version", "Build engine", "Build TensorRT engine trên GPU L4, đẩy lên ECR (bỏ qua nếu đã có)", 2),
-    ("Pin the Serving image tag", "Gắn vào Triton", "Ghi tag vào GitOps, Argo CD deploy Triton", 3),
-    ("Serve it", "Bật Triton", "Ghi tag + replicas 1 vào GitOps, Argo CD bật Triton trên GPU L4", 3),
-    ("Benchmark (", "Đo hiệu năng", "Smoke test + Perf Analyzer (12 cấu hình × 3 lần đo), ghi vào MLflow", 4),
-    ("Build and register the variants", "Tạo và đăng ký", "Tạo model trên GPU L4, đo Top-1, đăng ký vào MLflow", 1),
-    ("Set Triton replicas", "Ghi vào GitOps", "Đổi replicas trong GitOps, Argo CD bật / tắt Triton", 3),
-    ("Free the GPU", "Tắt GPU", "replicas 0: Cluster Autoscaler trả node L4", 4),
+    ("Build TensorRT Engine", "Build engine", "Build TensorRT engine và image Serving trên GPU L4, đẩy lên ECR", 4),
+    ("Release the Model version", "Build engine", "Build TensorRT engine trên GPU L4, đẩy lên ECR (bỏ qua nếu đã có)", 4),
+    ("Pin the Serving image tag", "Gắn vào Triton", "Ghi tag vào GitOps, Argo CD deploy Triton", 5),
+    ("Serve it", "Bật Triton", "Ghi tag + replicas 1 vào GitOps, Argo CD bật Triton trên GPU L4", 5),
+    ("Benchmark (", "Đo hiệu năng", "Smoke test + Perf Analyzer (12 cấu hình × 3 lần đo), ghi vào MLflow", 6),
+    ("Build and register the variants", "Tạo và đăng ký", "Tạo model trên GPU L4, đo Top-1, đăng ký vào MLflow", 3),
+    ("Check and publish the dataset", "Kiểm tra và lưu version", "Tải CIFAR-10, chia tập, 8 phép kiểm tra, lưu vào MLflow", 1),
+    ("Train and register the baseline", "Train và đăng ký", "Train trên GPU L4, xuất ONNX, cổng chất lượng, đăng ký vào MLflow", 2),
+    ("Set Triton replicas", "Ghi vào GitOps", "Đổi replicas trong GitOps, Argo CD bật / tắt Triton", 5),
+    ("Free the GPU", "Tắt GPU", "replicas 0: Cluster Autoscaler trả node L4", 6),
 )
-PREP_STEP = ("Chuẩn bị", "Runner, đăng nhập AWS (OIDC), kết nối EKS", 2)
+PREP_STEP = ("Chuẩn bị", "Runner, đăng nhập AWS (OIDC), kết nối EKS", 4)
 HIDDEN_STEPS = ("Check out the GitOps repo", "Post ", "Complete job")
 STEP_WORD = {"done": "xong", "now": "đang chạy", "todo": "chưa chạy", "bad": "lỗi", "skip": "bỏ qua"}
 
@@ -942,15 +951,18 @@ def checklist(steps: list[dict]) -> list[tuple[str, str, int, str]]:
     return items
 
 
+OWN_STAGE = {"data": 1, "train": 2, "compress": 3}  # FLOW_NODES
+
+
 def current_stage(active: list[dict]) -> int:
     stages = []
     for d in active:
-        if d.get("workflow") == "compress":  # a new version is being made: nothing is released
-            stages.append(1)
+        if d.get("workflow") in OWN_STAGE:  # data or a new version is being made: nothing is released
+            stages.append(OWN_STAGE[d["workflow"]])
             continue
         items = checklist(d.get("steps", []))
         now = [stage for _, s, stage, _ in items if s in ("now", "bad")]
-        stages.append(max(now) if now else (items[-1][2] if items else 2))
+        stages.append(max(now) if now else (items[-1][2] if items else PREP_STEP[2]))
     return max(stages) if stages else 0
 
 
@@ -969,6 +981,8 @@ def page_url(model: str, anchor: str = "") -> str:
 
 
 FLOW_NODES = (  # the platform flow: label, tooltip, mark, the section of this page that shows it
+    ("Dữ liệu", "CIFAR-10: chia tập, kiểm tra, lưu version", icon("images"), "#training"),
+    ("Train", "Train baseline ResNet-18 trên GPU L4", logo("pytorch", False), "#training"),
     ("Đăng ký", "MLflow Model Registry: các version đã đăng ký", logo("mlflow", False), "#versions"),
     ("Release", "Build TensorRT engine trên L4, đẩy image lên ECR: bấm Release ở dòng của version", icon("rocket"), "#versions"),
     ("Deploy", "Argo CD đồng bộ Triton từ GitOps", logo("argo", False), "#triton"),
@@ -1593,9 +1607,11 @@ def cost_cell(b: dict, rate: dict | None, today: date) -> tuple[str, str, str, s
 # ------------------------------------------------------------------ model versions
 
 def baseline_ref(versions: list[dict]) -> dict | None:
-    """The reference for Δ and speed-ups: the newest benchmarked baseline FP32."""
-    return next((mv for mv in versions if variant_of(mv["tags"]) == "baseline" and precision_of(mv["tags"]) == "FP32"
-                 and benchmarked(mv)), None)
+    """The reference for Δ and speed-ups: the benchmarked baseline FP32 the variants were built from, else the newest.
+    A baseline that is trained again later must not move the numbers of the variants."""
+    good = [mv for mv in versions if variant_of(mv["tags"]) == "baseline" and precision_of(mv["tags"]) == "FP32" and benchmarked(mv)]
+    used = {mv["tags"].get("source.baseline") for mv in versions}
+    return next((mv for mv in good if mvid_of(mv) in used), good[0] if good else None)
 
 
 def last_finished(runs: list[dict]) -> dict[tuple[str, int], dict]:
@@ -2049,7 +2065,7 @@ def timeline(runs: list[dict], gh_error: str | None, multi: bool = False, select
 RUN_COST_TIP = ("Ước tính theo giá on-demand AWS Seoul: node GPU L4 từ lúc bắt đầu build / bật Triton tới lúc xong, "
                 "node load gen trong bước đo, mỗi node thêm 10 phút chờ tắt. Không tính lúc xếp hàng, thời gian giữ GPU sau "
                 "Benchmark, và phí truyền dữ liệu giữa hai AZ")
-GPU_STEPS = ("Build TensorRT Engine", "Release the Model version", "Serve it", "Build and register the variants")  # the L4 node is needed from the first
+GPU_STEPS = ("Build TensorRT Engine", "Release the Model version", "Serve it", "Build and register the variants", "Train and register the baseline")  # the L4 node is needed from the first
 
 
 def run_estimate(d: dict) -> float | None:
@@ -2209,7 +2225,7 @@ a.pill:hover{text-decoration:none;background:var(--surface-2)}
 .src{display:inline-flex;opacity:.8}.src .lg,.src .ic{width:14px;height:14px}
 
 /* deployment flow: equal columns, connectors drawn between the step boxes */
-.flow{list-style:none;margin:0;padding:18px 12px 14px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+.flow{list-style:none;margin:0;padding:18px 12px 14px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
 .node{position:relative;display:flex;justify-content:center}
 .node::after{content:"";position:absolute;top:22px;left:calc(50% + 32px);right:calc(-50% + 32px);height:2px;background:var(--line)}
 .node:last-child::after{display:none}.node.done::after{background:var(--ok)}
@@ -2378,14 +2394,20 @@ a.btn{color:var(--fg)}
 .tabs a:hover{color:var(--fg);text-decoration:none;border-bottom-color:var(--line-2)}.tabs .ic{width:16px;height:16px}
 .tabs a:last-child{margin-left:auto}
 h2[id],tr[id],section[id],.devp[id]{scroll-margin-top:52px}
-.dos{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
+.dos{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .do{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:14px;min-width:0;display:flex;flex-direction:column}
 .do-h{display:flex;align-items:center;gap:8px;font-size:14px}.do-h .ic{width:20px;height:20px;color:var(--accent)}.do-h b{font-weight:600}
 .do>p{margin:4px 0 12px;font-size:12px;color:var(--muted);flex:1}
 .do form{display:flex;flex-wrap:wrap;gap:6px;margin:0}.do select{flex:1 1 100%;min-width:0}.do form .btn{flex:1;justify-content:center}
 select,input[type=password],.up input{font:inherit;font-size:13px;height:30px;padding:0 8px;border:1px solid var(--line-2);border-radius:4px;background:var(--surface);color:var(--fg);min-width:0}
 select:disabled{opacity:.5}select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.btn .i-layers,.btn .i-upload,.btn .i-key{color:var(--accent)}.btn.sm{height:26px;padding:0 9px;font-size:12px}.btn.sm .ic,.btn.sm .lg{width:14px;height:14px}
+.btn .i-layers,.btn .i-upload,.btn .i-key,.do .btn .i-flask,.do .btn .i-check{color:var(--accent)}.btn.sm{height:26px;padding:0 9px;font-size:12px}.btn.sm .ic,.btn.sm .lg{width:14px;height:14px}
+.seed{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.seed input{width:64px;font:inherit;font-size:13px;padding:5px 6px;border:1px solid var(--line-2);border-radius:3px;background:var(--surface);color:var(--fg)}
+.dt{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:8px;align-items:start}
+.split{display:flex;gap:2px;height:12px;margin:14px 14px 8px}.split i{border-radius:2px}.sp-train{background:var(--c1)}.sp-validation{background:var(--c4)}.sp-test{background:var(--c5)}
+.split-l,.dchecks{list-style:none;margin:0;padding:0 14px;font-size:12px}.split-l{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--muted)}.split-l b{color:var(--fg);font-weight:600}
+.split-l i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}.dchecks{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px 12px;padding:12px 14px 14px}
+.dchecks li{display:flex;align-items:center;gap:8px;cursor:help}.trains small.mono{display:block;font-size:11px;color:var(--muted)}
 .btn.dis{opacity:.45;pointer-events:none}.do .pw .btn,.do .up>summary{width:100%;justify-content:center}.do .pw{display:block}
 .up>summary{list-style:none}.up>summary::-webkit-details-marker{display:none}
 .do .up form{flex-flow:column nowrap;gap:8px;margin-top:10px}.do .up form .btn{flex:none;width:100%}.dos:has(details[open]){align-items:start}.up label{display:grid;gap:3px;font-size:12px;color:var(--muted)}
@@ -2470,6 +2492,7 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
   .charts .wide:nth-last-child(4) .only-narrow :is(.yl,.xl,.al){font-size:15px}.charts .wide:nth-last-child(4) .only-narrow .pl{font-size:17px}
 }
 @media (max-width:1000px){
+  .dos{grid-template-columns:repeat(2,minmax(0,1fr))}.dt{grid-template-columns:1fr}
   .devg{grid-template-columns:1fr}
   .links a span{display:none}
   .hw,.cost{grid-template-columns:1fr}
@@ -2525,15 +2548,15 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
   .plan+.plan{border-top:1px solid var(--line)}.plan.todo{border-style:solid;background:none}
   .pt-top{display:contents}.plan .pt-top .lg{grid-row:1/3}.pt-st{grid-column:3;grid-row:1/3}
   .plan b{grid-column:2}.pt-n{grid-column:2;white-space:nowrap}.plan form{grid-column:2;margin:6px 0 2px}
-  .dos{grid-template-columns:1fr}.do form{flex-wrap:nowrap}.do form .btn{flex:none}.do select{flex:1}.do .pw .btn{flex:1}.do select,.push form input,.up input:not([type=file]){height:44px;font-size:16px}.btn.sm{height:36px}.push form .btn{height:44px}
+  .dt{grid-template-columns:1fr}.dos{grid-template-columns:1fr}.do form{flex-wrap:nowrap}.do form .btn{flex:none}.do select{flex:1}.do .pw .btn,.do form[action$=data] .btn{flex:1}.do form[action$=train]{flex-wrap:wrap}.do form[action$=train] select{flex:1 1 100%}.do form[action$=train] .btn{flex:1}.seed input{height:44px;font-size:16px}.do select,.push form input,.up input:not([type=file]){height:44px;font-size:16px}.btn.sm{height:36px}.push form .btn{height:44px}
   .copy{width:40px;height:40px}.push>li{grid-template-columns:22px minmax(0,1fr)}.push>li>:nth-child(n+2){grid-column:2}.zone-l{margin-left:0}.tabs a{height:44px}
   .flow{padding:16px 4px 12px}.nm{width:40px;height:40px}.nm .lg,.nm .ic{width:20px;height:20px}
-  .node::after{top:20px;left:calc(50% + 26px);right:calc(-50% + 26px)}.nl{font-size:11px}
+  .node::after{top:20px;left:calc(50% + 26px);right:calc(-50% + 26px)}.nl{font-size:10px}
   .job{padding:12px 14px}.checklist{flex-direction:column;gap:6px}
   .charts{grid-template-columns:1fr}
   .conds{grid-template-columns:1fr}.conds li:nth-child(2){border-top:1px solid var(--line)}.conds li:nth-child(even){border-left:0}
   .only-wide{display:none!important}.only-narrow{display:block!important}
-  .tw table:not(.versions):not(.models){min-width:480px}
+  .tw table:not(.versions):not(.models):not(.trains){min-width:480px}.trains th:last-child,.trains td:last-child{display:none}.trains small.mono{overflow-wrap:anywhere}
   .history .whocell,.history th:nth-child(3){display:none}
   .history td:nth-child(2){white-space:normal}.history .rmodel{display:block;margin:2px 0 0 25px}
   .chart figcaption{flex-direction:column;gap:0}
@@ -2544,6 +2567,7 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
   .vnum{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
   .msw summary{min-height:44px}.lbtn{height:36px}.msw li a{min-height:44px}
 }
+@media (max-width:380px){.nl{letter-spacing:-.35px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 """.replace("MONO", MONO).replace("SANS", SANS)
 )
@@ -2681,10 +2705,11 @@ def stack(card: dict | None) -> str:
     return '<div class="stack">' + "".join(f'<span title="{esc(tip)}">{m}{esc(label)}</span>' for m, label, tip in items) + "</div>"
 
 
-OK_TEXT = {"compress": "Đã gửi yêu cầu tạo biến thể", "token": "Đã đổi GitHub token", "registered": "Đã đăng ký", "release": "Đã gửi Release", "benchmark": "Đã gửi Benchmark", "on": "Đã gửi yêu cầu bật Triton",
+OK_TEXT = {"data": "Đã gửi yêu cầu kiểm tra dữ liệu", "train": "Đã gửi yêu cầu train", "compress": "Đã gửi yêu cầu tạo biến thể", "token": "Đã đổi GitHub token", "registered": "Đã đăng ký", "release": "Đã gửi Release", "benchmark": "Đã gửi Benchmark", "on": "Đã gửi yêu cầu bật Triton",
            "off": "Đã gửi yêu cầu tắt Triton"}
 ERR_TEXT = {"token": "Chỉ xem: Portal chưa có GitHub token", "denied": "Tài khoản này chỉ được xem",
             "mlflow": "Không đọc được MLflow, thử lại sau", "dup": "Tác vụ này đang chạy hoặc đang chờ rồi",
+            "building": "Đang tạo model khác trên GPU, chờ xong rồi thử lại",
             "admin": "Chỉ quản trị viên được đổi token", "token_format": "Cần fine-grained token (bắt đầu bằng github_pat_)",
             "token_401": "GitHub không nhận token này", "token_403": "Token thiếu quyền Actions: Read and write",
             "token_404": "Token không thấy repo này",
@@ -2792,7 +2817,7 @@ def render(user: str, data: dict, flash: dict) -> str:
            "triton": triton_state(serving, data["pods"]), "serving_mv": serving_version(every, serving, runs),
            "base": baseline_ref(versions), "last": last_finished(runs), "model": model, "multi": multi,
            "owners": owners_of(every), "dataset": card["dataset"] if card else "",
-           "compressing": any(d["workflow"] == "compress" for d in active)}
+           "compressing": any(d["workflow"] in BUILDS for d in active), "checking": any(d["workflow"] == "data" for d in active)}
 
     countdown = countdown_button(refresh)
     refresh_attr = f' data-refresh="{refresh}"' if refresh else ""
@@ -2801,8 +2826,9 @@ def render(user: str, data: dict, flash: dict) -> str:
     rate = billing.hourly(data["nodes"], data["volumes"])
     body = (summary(serving, data["pods"], every, active, runs, data["gh_error"], pending,
                     cost_cell(data["bill"], rate, today), multi, model)
-            + f'<section>{heading("Thao tác", "", "do")}{workspace.action_cards(versions, ctx, power_button(serving, can_trigger, why_not, active))}</section>'
+            + f'<section>{heading("Thao tác", "", "do")}{workspace.action_cards(versions, ctx, power_button(serving, can_trigger, why_not, active), data["training"])}</section>'
             + flow_panel(active, current_stage(active), model, multi)
+            + (training.section(data["training"]) if model == REGISTERED_MODEL else "")
             + ("" if registry_error else plan_progress(versions, model, ctx) + (models_section(models, model, ctx) if multi else ""))
             + versions_table(versions, ctx, registry_error)
             + ("" if registry_error else charts(versions, data["metrics"]) + conditions_section(versions))
@@ -2848,6 +2874,7 @@ def load(creds: HTTPBasicCredentials, wanted: str = "") -> dict:
             "pods": _pool.submit(triton_pods), "runs": _pool.submit(collect_runs),
             "gpu": _pool.submit(gpu_status), "nodes": _pool.submit(cluster_nodes),
             "volumes": _pool.submit(cluster_volumes), "bill": _pool.submit(billing.bill),
+            "training": _pool.submit(training.load, creds),
             "dev": _pool.submit(dev.activity, GITHUB_REPO, github_headers())}
     registry_error = None
     try:
@@ -2877,6 +2904,7 @@ def load(creds: HTTPBasicCredentials, wanted: str = "") -> dict:
             "runs": runs, "gh_error": gh_error, "gpu": get("gpu", {"gpus": [], "history": None, "error": "Không đọc được Mimir"}),
             "nodes": get("nodes", None), "volumes": get("volumes", None),
             "bill": get("bill", {"connected": True, "budget": None, "days": None, "error": "Lỗi đọc chi phí"}),
+            "training": get("training", {"data": None, "runs": [], "error": "Không đọc được MLflow"}),
             "dev": get("dev", {"pulls": [], "commits": [], "error": "Không đọc được GitHub"}),
             "metrics": {v: f.result() for v, f in metrics_jobs.items()}}
 
@@ -2915,12 +2943,13 @@ def request_run(workflow: str, creds: HTTPBasicCredentials, model: str = "", ver
         dispatch("serve", {"action": extra["action"], "requested_by": by})
         log.info("dispatch serve %s by %s", extra["action"], creds.username)
         return
-    if workflow == "compress":
+    if workflow in ("compress", "train", "data"):
         runs, _ = collect_runs()
-        if any(d["workflow"] == "compress" and d["status"] in ACTIVE_STATUSES for d in runs):  # GitHub keeps only one waiting
-            raise Refused("dup")
-        dispatch("compress", {"variant": extra["variant"], "requested_by": by})
-        log.info("dispatch compress %s by %s", extra["variant"], creds.username)
+        group = BUILDS if workflow in BUILDS else (workflow,)  # GitHub keeps only one waiting
+        if going := next((d for d in runs if d["workflow"] in group and d["status"] in ACTIVE_STATUSES), None):
+            raise Refused("dup" if going["workflow"] == workflow else "building")
+        dispatch(workflow, {**extra, "requested_by": by})
+        log.info("dispatch %s %s by %s", workflow, extra, creds.username)
         return
     if not MODEL_RE.match(model):  # it goes into an MLflow filter and the workflow refuses anything else
         raise HTTPException(404, "Tên model không hợp lệ")
@@ -3005,15 +3034,34 @@ def serve(action: str = Form(...), creds: HTTPBasicCredentials = Depends(current
     return RedirectResponse("../?" + urlencode({"ok": action, "t": int(time.time())}), status_code=303)
 
 
+def _start(workflow: str, creds: HTTPBasicCredentials, extra: dict) -> RedirectResponse:
+    try:
+        request_run(workflow, creds, extra=extra)
+    except Refused as r:
+        return RedirectResponse("../?" + urlencode({"e": r.code, **({"s": r.status} if r.status else {})}), status_code=303)
+    return RedirectResponse("../?" + urlencode({"ok": workflow, "t": int(time.time())}), status_code=303)
+
+
 @app.post("/actions/compress", dependencies=[Depends(same_origin)])
 def compress(variant: str = Form(...), creds: HTTPBasicCredentials = Depends(current_user)) -> RedirectResponse:
     if variant not in COMPRESS:
         raise HTTPException(400, "Biến thể không hợp lệ")
-    try:
-        request_run("compress", creds, extra={"variant": variant})
-    except Refused as r:
-        return RedirectResponse("../?" + urlencode({"e": r.code, **({"s": r.status} if r.status else {})}), status_code=303)
-    return RedirectResponse("../?" + urlencode({"ok": "compress", "t": int(time.time())}), status_code=303)
+    return _start("compress", creds, {"variant": variant})
+
+
+@app.post("/actions/data", dependencies=[Depends(same_origin)])
+def check_data(creds: HTTPBasicCredentials = Depends(current_user)) -> RedirectResponse:
+    return _start("data", creds, {})
+
+
+SEED_RE = re.compile(r"[0-9]{1,6}")
+
+
+@app.post("/actions/train", dependencies=[Depends(same_origin)])
+def train(mode: str = Form(...), seed: str = Form("42"), creds: HTTPBasicCredentials = Depends(current_user)) -> RedirectResponse:
+    if mode not in TRAIN or not SEED_RE.fullmatch(seed):
+        raise HTTPException(400, "Chế độ hoặc seed không hợp lệ")
+    return _start("train", creds, {"mode": mode, "seed": seed})
 
 
 @app.post("/actions/token", dependencies=[Depends(same_origin)])
@@ -3079,7 +3127,8 @@ def register(id: str = Form(...), model: str = Form(...), meta: str = Form(...),
                          "go": "?" + urlencode({"m": model, "ok": "registered", "v": version, "t": int(time.time())}) + f"#mv-{version}"})
 
 
-import api  # noqa: E402 - both read this module's functions, so they come last
+import api  # noqa: E402 - these read this module's functions, so they come last
+import training  # noqa: E402
 import workspace  # noqa: E402
 
 app.include_router(api.router)

@@ -55,6 +55,7 @@ spec:
             - { name: REQUESTED_BY, value: "${REQUESTED_BY}" }
             - { name: MLFLOW_TRACKING_URI, value: "http://mlflow.mlflow.svc.cluster.local" }
             - { name: MLFLOW_DISABLE_AGENT_HINT, value: "1" }
+            - { name: GIT_PYTHON_REFRESH, value: "quiet" }
             - { name: MLFLOW_ENABLE_PROXY_MULTIPART_UPLOAD, value: "true" }   # the archive is 163 MiB: parts go to S3 directly
             - { name: MLFLOW_MULTIPART_UPLOAD_MINIMUM_FILE_SIZE, value: "33554432" }
             - { name: MLFLOW_MULTIPART_UPLOAD_CHUNK_SIZE, value: "16777216" }
