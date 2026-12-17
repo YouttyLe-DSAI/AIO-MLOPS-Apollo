@@ -56,13 +56,13 @@
     ymajorgrids,grid style={draw=line,line width=0.4pt},clip=false,
     legend style={draw=none,fill=none,font=\scriptsize,text=ink,/tikz/every even column/.append style={column sep=7pt}},
     /pgf/number format/dec sep={,},/pgf/number format/1000 sep={.}},
-  conc/.style={apollo,xmode=log,log basis x=2,xtick={1,2,4,8,16,32},xticklabels={1,2,4,8,16,32},xlabel={Số luồng gọi cùng lúc}}}
+  conc/.style={apollo,xtick={0,1,2,3,4,5},xticklabels={1,2,4,8,16,32},xlabel={Số luồng gọi cùng lúc}}}
 \newcommand{\fivelines}[2]{% #1 batch, #2 column
-  \addplot[cbase,line width=1.1pt,mark=*,mark size=1.7pt] table[col sep=comma,x=concurrency,y=#2]{gen/base-b#1.csv};
-  \addplot[chalf,line width=1.1pt,mark=square*,mark size=1.6pt] table[col sep=comma,x=concurrency,y=#2]{gen/half-b#1.csv};
-  \addplot[cint,line width=1.1pt,mark=triangle*,mark size=2.1pt] table[col sep=comma,x=concurrency,y=#2]{gen/int-b#1.csv};
-  \addplot[cprune,line width=1.1pt,mark=diamond*,mark size=2.1pt] table[col sep=comma,x=concurrency,y=#2]{gen/prune-b#1.csv};
-  \addplot[cdist,line width=1.1pt,dashed,mark=o,mark size=2pt,mark options={solid}] table[col sep=comma,x=concurrency,y=#2]{gen/dist-b#1.csv};}
+  \addplot[cbase,line width=1.1pt,mark=*,mark size=1.7pt] table[col sep=comma,x=i,y=#2]{gen/base-b#1.csv};
+  \addplot[chalf,line width=1.1pt,mark=square*,mark size=1.6pt] table[col sep=comma,x=i,y=#2]{gen/half-b#1.csv};
+  \addplot[cint,line width=1.1pt,mark=triangle*,mark size=2.1pt] table[col sep=comma,x=i,y=#2]{gen/int-b#1.csv};
+  \addplot[cprune,line width=1.1pt,mark=diamond*,mark size=2.1pt] table[col sep=comma,x=i,y=#2]{gen/prune-b#1.csv};
+  \addplot[cdist,line width=1.1pt,dashed,mark=o,mark size=2pt,mark options={solid}] table[col sep=comma,x=i,y=#2]{gen/dist-b#1.csv};}
 % One horizontal bar per model, same order and colours everywhere. #1 column, #2 label style, #3 axis options
 \newcommand{\modelbars}[2]{%
   \begin{axis}[apollo,xbar,y dir=reverse,bar width=9pt,bar shift=0pt,ytick={0,1,2,3,4},yticklabels={Baseline FP32,FP16,INT8,Pruning,Distillation},

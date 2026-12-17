@@ -81,10 +81,10 @@ def main() -> None:
         for batch in (1, 8):
             with (GEN / f"{key}-b{batch}.csv").open("w", newline="") as f:
                 w = csv.writer(f, lineterminator="\n")
-                w.writerow(["concurrency", "kimages", "p95", "gpu"])
-                for c in (1, 2, 4, 8, 16, 32):
+                w.writerow(["i", "concurrency", "kimages", "p95", "gpu"])
+                for i, c in enumerate((1, 2, 4, 8, 16, 32)):  # i = evenly spaced position on the chart
                     p = d["points"][c, batch]
-                    w.writerow([c, round(p["images_per_s_mean"] / 1000, 3), round(p["p95_latency_ms_mean"], 3),
+                    w.writerow([i, c, round(p["images_per_s_mean"] / 1000, 3), round(p["p95_latency_ms_mean"], 3),
                                 round(p["gpu_util_mean_pct_mean"], 1)])
     macros["cvMax"] = vn(max(d["cv"] for d in data.values()), 1)
     macros["smokeMax"] = vn(max(d["smoke"]["diff_pp"] for d in data.values()), 2)

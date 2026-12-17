@@ -59,7 +59,7 @@ Một model đi qua năm bước. Mỗi bước là một nút trên trang web \
 \begin{figure}[h]\centering
 \begin{tikzpicture}[node distance=5mm and 6mm]
 \node[box](a){\textcolor{accent}{\faUpload}\\\textbf{1. Đăng ký}\\\vi{model.onnx}\\\vi{+ meta.yaml}};
-\node[box,right=of a](b){\textcolor{accent}{\faCompressArrowsAlt}\\\textbf{2. Tạo biến thể}\\\vi{FP16, INT8,}\\\vi{pruning, KD}};
+\node[box,right=of a](b){\textcolor{accent}{\faCompress}\\\textbf{2. Tạo biến thể}\\\vi{FP16, INT8,}\\\vi{pruning, KD}};
 \node[box,right=of b](c){\textcolor{accent}{\faRocket}\\\textbf{3. Release}\\\vi{build engine}\\\vi{TensorRT}};
 \node[box,right=of c](d){\textcolor{accent}{\faServer}\\\textbf{4. Phục vụ}\\\vi{Triton trên}\\\vi{GPU L4}};
 \node[box,right=of d](e){\textcolor{accent}{\faTachometer*}\\\textbf{5. Đo}\\\vi{tốc độ, độ trễ,}\\\vi{Top-1, VRAM}};
