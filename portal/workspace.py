@@ -80,7 +80,7 @@ def action_cards(versions: list[dict], ctx: dict, power: str) -> str:
                           for k, (name, _) in portal.COMPRESS.items() if k != "all")
         full = len(done) == 4
         busy = ctx["compressing"]
-        q = "Tạo {v}?\n\nBật GPU L4, tạo model từ baseline, đo Top-1 rồi đăng ký vào MLflow. Khoảng $1/giờ; Distillation mất 2–3 giờ."
+        q = "Tạo {v}?\n\nBật GPU L4, tạo model từ baseline, đo Top-1 rồi đăng ký vào MLflow. Khoảng $1/giờ; Distillation mất khoảng 2 giờ."
         stop = off or (' disabled title="Đã có đủ các biến thể"' if full else ' disabled title="Đang tạo biến thể"' if busy else "")
         cards.append(card("layers", "Tạo biến thể", "Nén baseline: FP16, INT8, cắt tỉa, distillation",
                           f'<form method="post" action="actions/compress" data-confirm="{esc(q)}"><select name="variant" aria-label="Biến thể">'

@@ -475,9 +475,9 @@ HISTORY_N = 8  # runs in the history table
 SERVE_RE = re.compile(r"^serve (?P<action>on|off)(?: \((?P<by>[^)]*)\))?$")
 SERVE_TITLE = {"on": "Bật Triton", "off": "Tắt Triton"}
 COMPRESS_RE = re.compile(r"^compress (?P<action>all|fp16|int8|pruned|distilled)(?: \((?P<by>[^)]*)\))?$")
-# What compress.yml builds from the baseline: name and time on the L4 (estimates until the first real runs)
-COMPRESS = {"fp16": ("FP16", "khoảng 10 phút"), "int8": ("INT8", "khoảng 15 phút"), "pruned": ("Pruning", "khoảng 30 phút"),
-            "distilled": ("Distillation", "2–3 giờ, gồm train teacher ResNet-50"), "all": ("Tất cả", "khoảng 3 giờ")}
+# What compress.yml builds from the baseline: name and time on the L4 (run of 2026-12-17, plus a few minutes to start the GPU)
+COMPRESS = {"fp16": ("FP16", "khoảng 5 phút"), "int8": ("INT8", "khoảng 10 phút"), "pruned": ("Pruning", "khoảng 10 phút"),
+            "distilled": ("Distillation", "khoảng 2 giờ, gồm train teacher ResNet-50"), "all": ("Tất cả", "khoảng 2 giờ")}
 TITLE_RE = re.compile(r"^(?P<wf>release|benchmark) (?P<model>\S+) v(?P<ver>\d+)(?: \((?P<by>[^)]*)\))?$")
 
 
