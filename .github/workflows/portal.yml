@@ -49,7 +49,7 @@ jobs:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
           TAG="${GITHUB_SHA::12}"
-          docker build -t "$REGISTRY/model-portal:$TAG" portal
+          docker build --build-arg GIT_SHA="$GITHUB_SHA" -t "$REGISTRY/model-portal:$TAG" portal
           docker push "$REGISTRY/model-portal:$TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
