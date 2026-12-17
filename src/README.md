@@ -5,6 +5,7 @@ Code Python của dự án. Mỗi phần một package riêng, có owner riêng:
 | Thư mục | Nội dung | Owner |
 | --- | --- | --- |
 | `baseline/` | Data pipeline CIFAR-10 (split cố định, seed 42), train/eval ResNet-18, export ONNX | Hoàng |
+| `dataset/` | Luồng dữ liệu: tải, chia tập, kiểm tra, lưu version vào MLflow | Hoàng |
 | `compression/` | Teacher ResNet-50, knowledge distillation, structured pruning, PTQ INT8, script build TensorRT Engine | Mạnh |
 | `serving/` | Model repository Triton, Smoke test, Benchmark matrix, report | Nam (ghép từ repo `aio-mlops-serving`) |
 

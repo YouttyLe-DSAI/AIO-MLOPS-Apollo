@@ -1,0 +1,10 @@
+# Data flow (src/dataset/pipeline.py): which data set, how it is split and which checks it must pass.
+# Changing the split or the source makes a NEW dataset version; existing versions in MLflow never change.
+name: CIFAR-10
+version_prefix: cifar10
+sources: [paddle, official]   # tried in this order; both must match the official MD5
+seed: 42                      # of the split only; training has its own seed
+val_per_class: 500
+calibration_per_class: 100
+checks:
+  mean_std_tolerance: 0.002   # preprocessing constants against the pixels of the training split

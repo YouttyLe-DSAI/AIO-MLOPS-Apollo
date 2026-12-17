@@ -74,6 +74,9 @@ def client(monkeypatch, tmp_path):
         if url.endswith("/runs/get"):
             metrics = [{"key": k, "value": v} for k, v in state["metrics"].items()]
             return FakeResponse(200, {"run": {"data": {"metrics": metrics}}})
+        if url.endswith("/experiments/get-by-name"):
+            name = kw["params"]["experiment_name"]
+            return FakeResponse(200, {"experiment": {"experiment_id": name}}) if name in state.get("flows", {}) else FakeResponse(404)
         if "/actions/workflows/" in url:
             return FakeResponse(state["runs_status"], {"workflow_runs": state["runs"]})
         if "/actions/runs/" in url and url.endswith("/jobs"):
@@ -81,6 +84,8 @@ def client(monkeypatch, tmp_path):
         raise AssertionError(url)
 
     def fake_post(url, **kw):
+        if url.endswith("/mlflow/runs/search"):
+            return FakeResponse(200, {"runs": state["flows"][kw["json"]["experiment_ids"][0]]})
         calls["dispatch"].append((url, kw["json"]))
         return FakeResponse(204)
 
@@ -215,7 +220,7 @@ def test_live_progress_of_a_running_benchmark(client):
     assert "Post Run" not in body and "Check out the GitOps repo" not in body
     items = portal.checklist(STEPS)
     assert [s for _, s, _, _ in items] == ["done", "done", "done", "now", "todo"] and items[-1][0] == "Tắt GPU"
-    assert portal.current_stage([{"steps": STEPS}]) == 4
+    assert portal.current_stage([{"steps": STEPS}]) == 6
     # the busy row offers its log, not a second run
     row = body[body.index('id="mv-1"'):]
     row = row[:row.index("</tr>")]

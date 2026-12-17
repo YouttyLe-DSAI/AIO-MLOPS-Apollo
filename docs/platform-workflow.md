@@ -47,6 +47,20 @@ flowchart LR
   BJ -.GPU util / VRAM.-> OBS
 ```
 
+## 0. Dữ liệu và training (`data.yml`, `train.yml`)
+
+```mermaid
+flowchart LR
+  A["Tải CIFAR-10<br/>so MD5 chính thức"] --> B["Chia tập<br/>45k / 5k / 10k"] --> C{"8 phép<br/>kiểm tra"}
+  C -->|đạt| D[("MLflow<br/>cifar10-vN")]
+  C -->|không đạt| X["Dừng,<br/>không lưu"]
+  D -->|đối chiếu SHA-256| E["Train trên L4<br/>100 epoch"] --> F["Xuất ONNX<br/>so với PyTorch"] --> G{"Cổng<br/>chất lượng"}
+  G -->|đạt| H[("MLflow registry<br/>resnet18-baseline-fp32-vN")]
+  G -->|không đạt| Y["Giữ run,<br/>không đăng ký"]
+```
+
+Chi tiết: [`src/dataset/`](../src/dataset/README.md) và [`src/baseline/`](../src/baseline/README.md). Model train ở nơi khác thì đăng ký bằng tay như mục 1.
+
 ## 1. Đăng ký Model version (Hoàng, Mạnh)
 
 ```bash

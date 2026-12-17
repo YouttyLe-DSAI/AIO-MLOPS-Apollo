@@ -66,7 +66,7 @@ def main() -> None:
     try:
         client.create_registered_model(args.name, description="ResNet-18 CIFAR-10 Model versions (one per target precision)")
     except mlflow.exceptions.MlflowException as e:
-        if "RESOURCE_ALREADY_EXISTS" not in str(e):
+        if e.error_code != "RESOURCE_ALREADY_EXISTS":
             raise
     source = f"{mlflow.get_run(run_id).info.artifact_uri}/model"
     mv = client.create_model_version(args.name, source=source, run_id=run_id, tags=flatten(meta))

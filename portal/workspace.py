@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import app as portal
 import dev
+import training
 from app import esc, icon, logo
 
 REPO_URL = f"https://github.com/{portal.GITHUB_REPO}"
@@ -37,7 +38,7 @@ def compress_state(versions: list[dict]) -> dict[str, dict]:
 def compress_form(key: str, ctx: dict, label: str) -> str:
     """One button that builds one variant (used by the plan tiles)."""
     name, took = portal.COMPRESS[key]
-    why = ctx["why_not"] if not ctx["can_trigger"] else "Đang tạo biến thể khác" if ctx["compressing"] else ""
+    why = ctx["why_not"] if not ctx["can_trigger"] else "Đang tạo model khác" if ctx["compressing"] else ""
     q = f"Tạo {name}?\n\nBật GPU L4, tạo model từ baseline, đo Top-1 rồi đăng ký vào MLflow: {took}, khoảng $1/giờ."
     return (f'<form method="post" action="actions/compress" data-confirm="{esc(q)}"><input type="hidden" name="variant" value="{key}">'
             f'<button class="btn sm"{" disabled" if why else ""} title="{esc(why or f"Tạo {name}: {took}")}">{icon("layers")}<span>{label}</span></button></form>')
@@ -59,7 +60,7 @@ def card(ic: str, title: str, hint: str, body: str, ident: str = "") -> str:
             f'<p title="{esc(hint)}">{esc(hint)}</p>{body}</li>')
 
 
-def action_cards(versions: list[dict], ctx: dict, power: str) -> str:
+def action_cards(versions: list[dict], ctx: dict, power: str, trained: dict) -> str:
     model, can = ctx["model"], ctx["can_trigger"]
     off = "" if can else f' disabled title="{esc(ctx["why_not"])}"'
     hidden = f'<input type="hidden" name="model" value="{esc(model)}">'
@@ -73,7 +74,8 @@ def action_cards(versions: list[dict], ctx: dict, power: str) -> str:
                 f'<label>Tên model<input name="model" value="{esc(model)}" pattern="[A-Za-z0-9._\\-]{{1,100}}" required></label>'
                 f'<button class="btn"{off}>{icon("upload")}<span>Đăng ký</span></button>'
                 f'<progress max="100" value="0" hidden></progress><p class="up-msg" role="status"></p></form></details>')
-    cards = [card("upload", "Thêm model", "Tải model.onnx và meta.yaml lên", register)]
+    cards = training.cards(ctx, trained) if model == portal.REGISTERED_MODEL else []
+    cards += [card("upload", "Thêm model", "Tải model.onnx và meta.yaml lên", register)]
     if model == portal.REGISTERED_MODEL:
         done = compress_state(versions)
         options = "".join(f'<option value="{k}"{" disabled" if k in done else ""}>{name}{" ✓ đã có" if k in done else ""}</option>'
@@ -81,7 +83,7 @@ def action_cards(versions: list[dict], ctx: dict, power: str) -> str:
         full = len(done) == 4
         busy = ctx["compressing"]
         q = "Tạo {v}?\n\nBật GPU L4, tạo model từ baseline, đo Top-1 rồi đăng ký vào MLflow. Khoảng $1/giờ; Distillation mất khoảng 2 giờ."
-        stop = off or (' disabled title="Đã có đủ các biến thể"' if full else ' disabled title="Đang tạo biến thể"' if busy else "")
+        stop = off or (' disabled title="Đã có đủ các biến thể"' if full else ' disabled title="Đang tạo model khác"' if busy else "")
         cards.append(card("layers", "Tạo biến thể", "Nén baseline: FP16, INT8, cắt tỉa, distillation",
                           f'<form method="post" action="actions/compress" data-confirm="{esc(q)}"><select name="variant" aria-label="Biến thể"{" disabled" if full else ""}>'
                           f'{"<option>Đã có đủ 4 biến thể</option>" if full else options}{"" if done else "<option value=all>Tất cả</option>"}</select>'
@@ -105,6 +107,7 @@ def action_cards(versions: list[dict], ctx: dict, power: str) -> str:
 
 CHECKS = {"ok": ("ok", "check", "CI đạt"), "bad": ("bad", "x", "CI lỗi"), "run": ("run", "", "CI đang chạy"), "none": ("off", "ban", "Không có CI")}
 AFTER_MERGE = (("portal/", "Portal tự build và deploy (khoảng 5 phút)"),
+               ("src/dataset/ · src/baseline/ · infra/training/", "Dùng ngay ở lần Kiểm tra dữ liệu / Train tiếp theo"),
                ("src/compression/ · infra/compression/", "Dùng ngay ở lần Tạo biến thể tiếp theo"),
                ("infra/release/ · infra/benchmark/", "Dùng ngay ở lần Release / Benchmark tiếp theo"),
                ("infra/terraform/", "Không tự chạy: cần plan và apply"))

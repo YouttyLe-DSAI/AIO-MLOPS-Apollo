@@ -9,12 +9,15 @@ Trang dùng icon và logo, ít chữ. Rê chuột lên một mục để xem gi�
 - **Đầu trang**: tên model đang xem và các thành phần, mỗi thành phần có logo: kiến trúc (tag `source.arch`, ví dụ ResNet-18), dataset (tag `dataset.name`), ONNX, TensorRT · Triton, GPU L4, EKS, Seoul. Có từ 2 model trở lên thì bấm vào tên model để đổi model. Thanh trên cùng có link MLflow, Grafana, Argo CD, GitHub Actions; màn hẹp chỉ còn logo.
 - **Dải tóm tắt**: Triton (*Đang phục vụ* / *Đang khởi động* kèm lý do, ví dụ "chờ node GPU L4" / *Lỗi khởi động* / *Đang tắt*), Model version gắn với Triton, Top-1 offline và throughput của nó, tác vụ đang chạy hoặc lần chạy gần nhất, chi phí tháng này / ngân sách (hoặc ước tính theo giờ khi chưa nối hoá đơn AWS).
 - **Thao tác**: mỗi việc một thẻ.
+  - **Dữ liệu**: tải CIFAR-10, chia tập, chạy 8 phép kiểm tra rồi lưu thành version trong MLflow (`data.yml`, không dùng GPU). Dữ liệu không đổi thì giữ version cũ.
+  - **Train baseline**: *Chạy thử* (3 epoch, không đăng ký) hoặc *Đầy đủ* (100 epoch, đăng ký khi qua cổng chất lượng), chọn được seed (`train.yml`, xem `src/baseline/README.md`).
   - **Thêm model**: chọn `model.onnx` (tối đa 300 MB) và `meta.yaml`, Portal kiểm tra rồi đăng ký vào MLflow bằng tài khoản của bạn. File sai thì báo rõ thiếu gì. Precision phải khớp với file ONNX: FP16 cần tensor FP16, INT8 cần node QuantizeLinear / DequantizeLinear.
   - **Tạo biến thể**: tạo FP16, INT8, pruning hoặc distillation từ baseline trên GPU L4, đo Top-1 rồi đăng ký (`compress.yml`, xem `src/compression/README.md`). Mỗi lần một tác vụ.
   - **Đưa lên Triton** (Release), **Đo hiệu năng** (Benchmark), **Bật / Tắt Triton**: như các nút ở bảng Model versions.
-- **Luồng triển khai**: 5 bước Đăng ký (MLflow) → Release → Deploy (Argo CD) → Benchmark → Theo dõi (Grafana). Bấm vào một bước để tới mục tương ứng trên trang.
+- **Luồng triển khai**: 7 bước Dữ liệu → Train → Đăng ký (MLflow) → Release → Deploy (Argo CD) → Benchmark → Theo dõi (Grafana). Bấm vào một bước để tới mục tương ứng trên trang.
   - Khi có tác vụ: bước đã xong có dấu ✓, bước đang chạy có viền xanh. Bên dưới là checklist ngắn: Chuẩn bị → Build engine → Bật Triton → Đo hiệu năng → Tắt GPU. Bước lỗi có dấu ✗.
   - Trang tự cập nhật mỗi 10 giây mà không nhảy về đầu trang. Nút đếm ngược ở góc phải đầu trang: bấm để tạm dừng / chạy tiếp.
+- **Dữ liệu và training**: version dữ liệu đang dùng (số ảnh từng tập, kết quả 8 phép kiểm tra) và 5 lần train gần nhất. Lần đang chạy hiện epoch và Top-1 trên validation.
 - **Phần cứng**: số đo GPU từ DCGM (qua Mimir, 15 giây một mẫu).
   - GPU đang chạy: 6 đồng hồ cho từng GPU: GPU %, Tensor core %, VRAM, công suất / 72 W, nhiệt độ, xung SM. Ô này tự cập nhật mỗi 10 giây.
   - GPU tắt: giá trị lớn nhất trong 30 ngày, lần bật cuối, số lần bật và tổng giờ GPU trong 30 ngày.
@@ -49,6 +52,8 @@ Trang dùng icon và logo, ít chữ. Rê chuột lên một mục để xem gi�
 | --- | --- | --- |
 | 🚀 **Release** | `release.yml` | Build Engine TensorRT trên L4, đẩy image lên ECR, ghi tag vào GitOps cho Triton (~10–30 phút) |
 | ⏻ **Bật / Tắt Triton** | `serve.yml` | Đổi `replicas` của Triton trong GitOps thành 1 hoặc 0, không build lại |
+| ✓ **Kiểm tra** dữ liệu | `data.yml` | Tải, chia, kiểm tra và lưu version dữ liệu |
+| ⚗ **Train** baseline | `train.yml` | Train ResNet-18 trên L4, cổng chất lượng, đăng ký vào MLflow |
 | ☰ **Tạo** biến thể | `compress.yml` | Tạo model từ baseline trên L4, đo Top-1, đăng ký vào MLflow |
 | ⏱ **Benchmark** | `benchmark.yml` | Release nếu cần, bật Triton với version đó, chạy Smoke test và Perf Analyzer, ghi kết quả vào MLflow, rồi tắt GPU (trừ khi bật ô ⏻ cạnh nút) |
 
@@ -99,15 +104,18 @@ python3 apollo.py status
 | `cost` | Chi phí tháng này và 14 ngày qua |
 | `runs`, `log [số]`, `watch [số]` | Lịch sử, log, theo dõi tới khi xong (không ghi số: run đang chạy, hoặc gần nhất) |
 | `release N`, `benchmark N [--keep]` | Như hai nút trên trang; `--keep` giữ GPU chạy sau khi đo |
+| `training` | Version dữ liệu đang dùng và các lần train |
+| `data` | Kiểm tra và lưu version dữ liệu |
+| `train trial\|full [--seed N]` | Train baseline trên GPU L4 |
 | `compress fp16\|int8\|pruned\|distilled\|all` | Tạo biến thể từ baseline |
 | `on`, `off` | Bật / tắt Triton |
 | `register <thư mục> [-m model]` | Đăng ký Model version. Cần clone repo này và có [uv](https://docs.astral.sh/uv/) |
 
-- `compress`, `release`, `benchmark`, `on`, `off` đều hỏi lại trước khi gửi. Trong script thì thêm `--yes`; `--watch` đợi tới khi xong và trả mã lỗi khác 0 nếu run hỏng.
+- `data`, `train`, `compress`, `release`, `benchmark`, `on`, `off` đều hỏi lại trước khi gửi. Trong script thì thêm `--yes`; `--watch` đợi tới khi xong và trả mã lỗi khác 0 nếu run hỏng.
 - Lệnh đọc nào cũng có `--json`.
 - `login` lưu mật khẩu ở `~/.config/apollo/login.json`, chỉ tài khoản của bạn trên máy đó đọc được. Máy dùng chung thì chạy `logout` khi xong, hoặc dùng biến môi trường `APOLLO_USER`, `APOLLO_PASSWORD`.
 
-CLI gọi API JSON của Portal (`portal/api.py`): `GET /api/{status,models,versions,check,cost,runs}`, `GET /api/runs/<số>[/log]`, `POST /api/{release,benchmark,compress,serve}`. Lệnh POST cần header `X-Apollo-Client` để trang web khác không lợi dụng được phiên đăng nhập trong trình duyệt. API dùng chung mọi kiểm tra với nút bấm trên trang, kể cả `PORTAL_OPERATORS`.
+CLI gọi API JSON của Portal (`portal/api.py`): `GET /api/{status,models,versions,training,check,cost,runs}`, `GET /api/runs/<số>[/log]`, `POST /api/{data,train,release,benchmark,compress,serve}`. Lệnh POST cần header `X-Apollo-Client` để trang web khác không lợi dụng được phiên đăng nhập trong trình duyệt. API dùng chung mọi kiểm tra với nút bấm trên trang, kể cả `PORTAL_OPERATORS`.
 
 ## Bật nút Release/Benchmark (làm một lần)
 

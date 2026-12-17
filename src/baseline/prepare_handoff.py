@@ -26,7 +26,8 @@ def sha256(path: Path) -> str:
 
 
 def prepare(run: Path, onnx: Path, output: Path, training_run_id: str | None = None,
-            model_version_id: str = PUBLISHED_MODEL_ID) -> dict:
+            model_version_id: str = PUBLISHED_MODEL_ID, created_by: str = 'hoang', extra: dict | None = None) -> dict:
+    """`extra` adds keys to sections of meta.yaml, e.g. {'dataset': {'version': 'cifar10-v1'}}."""
     summary, metadata, metrics, manifest = validate_run(run)
     if summary['model'] != 'resnet18' or metadata.get('precision') != 'FP32':
         raise ValueError('This handoff packager expects the ResNet-18 FP32 baseline')
@@ -56,12 +57,14 @@ def prepare(run: Path, onnx: Path, output: Path, training_run_id: str | None = N
         'dataset': {'name': manifest['dataset'], 'seed': manifest['seed'],
                     'counts': manifest['counts'], 'manifest_sha256': metadata['dataset_manifest_sha256'],
                     'calibration_source': 'training subset only'},
-        'source': {'created_by': 'hoang', 'training_run': training_run_id or summary['mlflow_run_id'],
+        'source': {'created_by': created_by, 'training_run': training_run_id or summary['mlflow_run_id'],
                    'original_training_run': summary['mlflow_run_id'], 'arch': summary['model'],
                    'checkpoint_sha256': metadata['checkpoint_sha256'], 'onnx_sha256': metadata['onnx_sha256'],
                    'best_epoch': summary['best_epoch'], 'trained_from_scratch': True},
     }
     meta['source']['pytorch_test_accuracy'] = summary['test_accuracy']
+    for section, values in (extra or {}).items():
+        meta[section].update(values)
     if (output / 'model.onnx').exists() and sha256(output / 'model.onnx') != metadata['onnx_sha256']:
         raise FileExistsError('Refusing to replace a different model in an existing Model version folder')
     if (output / 'meta.yaml').exists() and yaml.safe_load((output / 'meta.yaml').read_text())['model_version_id'] != model_version_id:

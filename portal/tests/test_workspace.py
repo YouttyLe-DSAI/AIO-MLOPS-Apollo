@@ -99,8 +99,8 @@ def test_compress_from_the_api(with_baseline):
 
 def test_a_compress_run_lights_the_register_step():
     prep = [{"name": "Set up job", "status": "in_progress"}]
-    assert portal.current_stage([{"workflow": "compress", "steps": prep}]) == portal.current_stage([{"workflow": "compress"}]) == 1
-    assert portal.current_stage([{"workflow": "release", "steps": prep}]) == 2
+    assert portal.current_stage([{"workflow": "compress", "steps": prep}]) == portal.current_stage([{"workflow": "compress"}]) == 3
+    assert portal.current_stage([{"workflow": "release", "steps": prep}]) == 4
 
 
 def test_a_compress_run_has_a_readable_name():

@@ -65,7 +65,8 @@ Chi tiết từng bước (đăng ký version, release, benchmark, monitoring): 
 ```
 AIO-MLOPS-Apollo/
 ├── src/                 # code Python
-│   ├── baseline/        #   data pipeline, train/eval/export baseline (Hoàng)
+│   ├── dataset/         #   tải, chia, kiểm tra và lưu version dữ liệu
+│   ├── baseline/        #   train/eval/export baseline (Hoàng)
 │   ├── compression/     #   distillation, pruning, PTQ INT8 (Mạnh)
 │   └── serving/         #   Triton, Smoke test, benchmark (Nam, ghép từ repo aio-mlops-serving)
 ├── configs/             # cấu hình YAML: training, compression, serving
@@ -87,6 +88,7 @@ Mỗi thư mục có `README.md` ngắn mô tả phải đặt gì vào đó.
 | Thành phần | Trạng thái | Phụ trách |
 | --- | --- | --- |
 | Dataset split + baseline ResNet-18 (**94.85%** top-1), ONNX đã kiểm tra | ✅ MLflow `resnet18-cifar10` v2, code ở `src/baseline/` | Hoàng |
+| Luồng dữ liệu và luồng training chạy trên cluster, có kiểm tra dữ liệu và cổng chất lượng | ✅ `data.yml`, `train.yml` ([`src/dataset`](src/dataset/README.md), [`src/baseline`](src/baseline/README.md)) | Tuấn, Hoàng |
 | TensorRT FP16, PTQ INT8, structured pruning, distillation | ✅ v3–v6, code ở `src/compression/` | Mạnh |
 | Hạ tầng AWS: EKS, GPU L4, ECR, S3, budget (Terraform) | ✅ Đang chạy ([`infra/terraform`](infra/terraform/README.md)) | Tuấn |
 | MLflow, GitOps + Argo CD, HTTPS có đăng nhập | ✅ Đang chạy | Tuấn |

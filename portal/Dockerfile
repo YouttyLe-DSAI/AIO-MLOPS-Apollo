@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py api.py apollo.py billing.py dev.py logos.py publish.py workspace.py ./
+COPY app.py api.py apollo.py billing.py dev.py logos.py publish.py training.py workspace.py ./
 
 ARG GIT_SHA=""
 ENV GIT_SHA=$GIT_SHA

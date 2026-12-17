@@ -1,0 +1,44 @@
+# Data flow: download CIFAR-10, split it, run the checks and publish a dataset version in MLflow (experiment `data`).
+# CPU only, a few minutes. Unchanged data gives the version that exists already. Triggered from the Portal or GitHub.
+name: data
+run-name: data (${{ inputs.requested_by || github.actor }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      requested_by:
+        description: Who asked (set by the Model Portal)
+        required: false
+        default: ""
+
+permissions:
+  id-token: write   # OIDC token for AWS
+  contents: read
+
+concurrency:
+  group: data-dev
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-northeast-2
+  CLUSTER_NAME: apollo-mlops
+
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: kubeconfig
+        run: aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Check and publish the dataset
+        env:
+          REQUESTED_BY: ${{ inputs.requested_by || github.actor }}
+        run: infra/training/run_job.sh data "$GITHUB_SHA"

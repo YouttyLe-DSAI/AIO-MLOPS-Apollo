@@ -1,0 +1,84 @@
+# Training flow: train the baseline on the L4, gate it, register it (rendered by run_job.sh; ${...} are substituted there).
+# Same image, GPU and packages as the variants (infra/compression/). The code is this public repo at ${GIT_COMMIT};
+# no AWS access.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${JOB_NAME}
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: train
+    app.kubernetes.io/part-of: apollo
+  annotations:
+    apollo/mode: "${MODE}"
+    apollo/git-commit: "${GIT_COMMIT}"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 19800
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: train
+      annotations:
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        role: gpu
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      volumes:
+        - name: work
+          emptyDir: { sizeLimit: 40Gi }
+        - name: shm             # the DataLoader workers hand over batches through shared memory
+          emptyDir: { medium: Memory, sizeLimit: 2Gi }
+      containers:
+        - name: train
+          image: nvcr.io/nvidia/tensorrt:26.09-py3
+          workingDir: /work
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              mkdir -p /work/repo && cd /work/repo
+              python3 - <<'PY'
+              import os, urllib.request
+              url = f"https://codeload.github.com/{os.environ['GITHUB_REPO']}/tar.gz/{os.environ['GIT_COMMIT']}"
+              urllib.request.urlretrieve(url, "/work/repo.tar.gz")
+              PY
+              tar xzf /work/repo.tar.gz --strip-components=1
+              pip install -q --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cu124 -r requirements-compression.txt
+              exec python3 -m src.baseline.pipeline --mode "$MODE" --seed "$SEED" --dataset "$DATASET" --work /work/training
+          env:
+            - { name: PIP_BREAK_SYSTEM_PACKAGES, value: "1" }
+            - { name: PIP_ROOT_USER_ACTION, value: "ignore" }
+            - { name: PIP_DISABLE_PIP_VERSION_CHECK, value: "1" }
+            - { name: PYTHONWARNINGS, value: "ignore" }
+            - { name: GITHUB_REPO, value: "${GITHUB_REPO}" }
+            - { name: GIT_COMMIT, value: "${GIT_COMMIT}" }
+            - { name: REQUESTED_BY, value: "${REQUESTED_BY}" }
+            - { name: MODE, value: "${MODE}" }
+            - { name: SEED, value: "${SEED}" }
+            - { name: DATASET, value: "${DATASET}" }
+            - { name: CUBLAS_WORKSPACE_CONFIG, value: ":4096:8" }   # deterministic CUDA
+            - { name: OMP_NUM_THREADS, value: "4" }
+            - { name: MLFLOW_TRACKING_URI, value: "http://mlflow.mlflow.svc.cluster.local" }
+            - { name: MLFLOW_DISABLE_AGENT_HINT, value: "1" }
+            - { name: GIT_PYTHON_REFRESH, value: "quiet" }
+            - { name: MLFLOW_ENABLE_PROXY_MULTIPART_UPLOAD, value: "true" }   # the archive is 163 MiB: parts go to S3 directly
+            - { name: MLFLOW_MULTIPART_UPLOAD_MINIMUM_FILE_SIZE, value: "33554432" }
+            - { name: MLFLOW_MULTIPART_UPLOAD_CHUNK_SIZE, value: "16777216" }
+            - name: MLFLOW_TRACKING_USERNAME
+              valueFrom: { secretKeyRef: { name: mlflow-release-bot, key: username } }
+            - name: MLFLOW_TRACKING_PASSWORD
+              valueFrom: { secretKeyRef: { name: mlflow-release-bot, key: password } }
+          resources:
+            requests: { cpu: "2", memory: 8Gi }
+            limits: { nvidia.com/gpu: 1 }
+          volumeMounts:
+            - { name: work, mountPath: /work }
+            - { name: shm, mountPath: /dev/shm }
