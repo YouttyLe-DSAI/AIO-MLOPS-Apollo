@@ -148,6 +148,7 @@ Tăng độ chính xác của model nhỏ & \textbf{Distillation} & Chỉ đáng
 \item Mỗi model chỉ train một lần (một seed), trên CIFAR-10 ảnh 32$\times$32 và một loại GPU. Đừng suy ra con số cho model hay ảnh lớn hơn.
 \item Baseline chạy FP32 đúng chuẩn (tắt chế độ TF32 tăng tốc của GPU). Vì vậy con số ``nhanh gấp'' là so với FP32 chuẩn.
 \item Baseline đo ngày 23/11, bốn bản còn lại đo ngày 17/12, cùng loại GPU và cùng phiên bản phần mềm. Distillation có cùng kiến trúc với baseline nên là phép đối chứng: hai lần đo cho \baseMax{} và \distMax{} ảnh/s.
+\item Hai lần đo khác nhau của cùng một model có thể lệch khoảng 5 \%: FP16 đo hai lần trong ngày 17/12 cho 34.863 rồi \halfMax{} ảnh/s (bảng dùng lần sau). Chênh lệch nhỏ hơn mức này không có ý nghĩa.
 \item Chưa thử kết hợp, ví dụ pruning rồi INT8.
 \end{itemize}
 
@@ -238,11 +239,11 @@ Thẻ \menu{Triton} $\to$ \btn{Bật Triton}, chờ trạng thái \emph{Đang ph
 \begin{cmd}
 \begin{sh}
 kubectl -n serving port-forward svc/triton 8000:8000 &
-pip install tritonclient numpy pillow
+pip install 'tritonclient[http]' numpy pillow
 python3 docs/report/examples/predict.py anh.png
 \end{sh}
 \end{cmd}
-\begin{expect}lệnh in ra tên lớp và độ tin cậy, ví dụ \code{cat 97.3 \%}.\end{expect}
+\begin{expect}lệnh in ra ba lớp có khả năng nhất, dòng đầu ví dụ \code{cat 100.0\%}. Nhóm đã thử 4 ảnh test với bản FP16, đúng cả 4.\end{expect}
 \begin{care}Xong nhớ bấm \btn{Tắt Triton}. Triton bật là GPU tính tiền, khoảng \$1 mỗi giờ.\end{care}
 
 \section{Làm bằng dòng lệnh}

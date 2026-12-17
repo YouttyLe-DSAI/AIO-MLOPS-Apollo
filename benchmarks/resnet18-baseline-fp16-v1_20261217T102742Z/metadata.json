@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "run_id": "resnet18-baseline-fp16-v1_20261217T080409Z",
+  "run_id": "resnet18-baseline-fp16-v1_20261217T102742Z",
   "status": "completed",
-  "started_at": "2026-12-17T08:04:09.953+00:00",
-  "ended_at": "2026-12-17T08:19:33.918+00:00",
-  "benchmark_started_at": "2026-12-17T08:04:11.286+00:00",
-  "benchmark_ended_at": "2026-12-17T08:19:03.326+00:00",
+  "started_at": "2026-12-17T10:27:42.627+00:00",
+  "ended_at": "2026-12-17T10:47:51.235+00:00",
+  "benchmark_started_at": "2026-12-17T10:32:28.976+00:00",
+  "benchmark_ended_at": "2026-12-17T10:47:20.724+00:00",
   "model_version": {
     "model_version_id": "resnet18-baseline-fp16-v1",
     "variant": "baseline",
@@ -49,7 +49,14 @@
       "source.training_run": "571b16a1be264d68a442dc6ad1583855",
       "source.baseline": "resnet18-baseline-fp32-v1",
       "source.git_commit": "cb5607a4815159d29082f8269f0674a07364ffd2",
-      "source.onnx_sha256": "e3ba4c9ac161cff16d37b78e24c6e0b5aafd1b19a8cc76c558c2d4bacf4e082f"
+      "source.onnx_sha256": "e3ba4c9ac161cff16d37b78e24c6e0b5aafd1b19a8cc76c558c2d4bacf4e082f",
+      "benchmark.run_id": "246e9868ffbc403cb0c1a02e916fe9bf",
+      "benchmark.status": "completed",
+      "benchmark.at": "2026-12-17T08:19:33.918+00:00",
+      "benchmark.max_images_per_s": "34862.8",
+      "benchmark.p95_ms_c1_b1": "1.185",
+      "benchmark.gpu_vram_peak_mib": "4668",
+      "benchmark.smoke_top1": "0.9485"
     }
   },
   "triton": {
@@ -87,11 +94,11 @@
   "hardware": {
     "gpu": {
       "modelName": "NVIDIA L4",
-      "hostname": "ip-10-42-32-82.ap-northeast-2.compute.internal",
-      "UUID": "GPU-259739c3-9934-6799-0511-abb765064645"
+      "hostname": "ip-10-42-39-133.ap-northeast-2.compute.internal",
+      "UUID": "GPU-1aeeee28-1483-8cf5-2238-432a4879d7c9"
     },
     "client": {
-      "node": "ip-10-42-2-93.ap-northeast-2.compute.internal",
+      "node": "ip-10-42-3-151.ap-northeast-2.compute.internal",
       "cpus": 8,
       "platform": "Linux-6.18.62-127.179.amzn2023.x86_64-x86_64-with-glibc2.39"
     }
@@ -169,120 +176,120 @@
       "batch_size": 1,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:04:11.292+00:00",
-      "ended_at": "2026-12-17T08:04:29.458+00:00",
+      "started_at": "2026-12-17T10:32:28.981+00:00",
+      "ended_at": "2026-12-17T10:32:47.152+00:00",
       "raw_csv": "raw/warmup/c1_b1_w1.csv",
       "raw_stdout": "raw/warmup/c1_b1_w1.stdout.txt",
-      "client_mem_peak_mib": 438,
-      "runtime_metrics": {
-        "triton_queue_ms": 0.04013992595846144,
-        "triton_compute_infer_ms": 0.25982625337265486
-      }
-    },
-    {
-      "kind": "measure",
-      "concurrency": 1,
-      "batch_size": 1,
-      "index": 1,
-      "repeat": 1,
-      "started_at": "2026-12-17T08:04:29.468+00:00",
-      "ended_at": "2026-12-17T08:04:47.634+00:00",
-      "raw_csv": "raw/c1_b1_r1.csv",
-      "raw_stdout": "raw/c1_b1_r1.stdout.txt",
-      "client_mem_peak_mib": 440,
-      "runtime_metrics": {
-        "triton_queue_ms": 0.03981971303805365,
-        "triton_compute_infer_ms": 0.2574129756706176,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
-      }
-    },
-    {
-      "kind": "measure",
-      "concurrency": 1,
-      "batch_size": 1,
-      "index": 2,
-      "repeat": 2,
-      "started_at": "2026-12-17T08:04:47.644+00:00",
-      "ended_at": "2026-12-17T08:05:05.811+00:00",
-      "raw_csv": "raw/c1_b1_r2.csv",
-      "raw_stdout": "raw/c1_b1_r2.stdout.txt",
-      "client_mem_peak_mib": 443,
-      "runtime_metrics": {
-        "triton_queue_ms": 0.040424993816472916,
-        "triton_compute_infer_ms": 0.2584404526341825,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
-      }
-    },
-    {
-      "kind": "measure",
-      "concurrency": 1,
-      "batch_size": 1,
-      "index": 3,
-      "repeat": 3,
-      "started_at": "2026-12-17T08:05:05.821+00:00",
-      "ended_at": "2026-12-17T08:05:23.994+00:00",
-      "raw_csv": "raw/c1_b1_r3.csv",
-      "raw_stdout": "raw/c1_b1_r3.stdout.txt",
-      "client_mem_peak_mib": 441,
-      "runtime_metrics": {
-        "triton_queue_ms": 0.03987519317549607,
-        "triton_compute_infer_ms": 0.25923372689621066,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
-      }
-    },
-    {
-      "kind": "warmup",
-      "concurrency": 1,
-      "batch_size": 8,
-      "index": 1,
-      "repeat": null,
-      "started_at": "2026-12-17T08:05:24.006+00:00",
-      "ended_at": "2026-12-17T08:05:42.164+00:00",
-      "raw_csv": "raw/warmup/c1_b8_w1.csv",
-      "raw_stdout": "raw/warmup/c1_b8_w1.stdout.txt",
-      "client_mem_peak_mib": 428,
-      "runtime_metrics": {
-        "triton_queue_ms": 0.042051442206470634,
-        "triton_compute_infer_ms": 0.2820842866166047
-      }
-    },
-    {
-      "kind": "measure",
-      "concurrency": 1,
-      "batch_size": 8,
-      "index": 1,
-      "repeat": 1,
-      "started_at": "2026-12-17T08:05:42.177+00:00",
-      "ended_at": "2026-12-17T08:06:00.335+00:00",
-      "raw_csv": "raw/c1_b8_r1.csv",
-      "raw_stdout": "raw/c1_b8_r1.stdout.txt",
-      "client_mem_peak_mib": 425,
-      "runtime_metrics": {
-        "triton_queue_ms": 0.042928409893992936,
-        "triton_compute_infer_ms": 0.28084148409893994,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
-      }
-    },
-    {
-      "kind": "measure",
-      "concurrency": 1,
-      "batch_size": 8,
-      "index": 2,
-      "repeat": 2,
-      "started_at": "2026-12-17T08:06:00.346+00:00",
-      "ended_at": "2026-12-17T08:06:18.500+00:00",
-      "raw_csv": "raw/c1_b8_r2.csv",
-      "raw_stdout": "raw/c1_b8_r2.stdout.txt",
       "client_mem_peak_mib": 426,
       "runtime_metrics": {
-        "triton_queue_ms": 0.0408320090007735,
-        "triton_compute_infer_ms": 0.2818437521974545,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.03926957117925704,
+        "triton_compute_infer_ms": 0.25519377960608325
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:32:47.161+00:00",
+      "ended_at": "2026-12-17T10:33:05.333+00:00",
+      "raw_csv": "raw/c1_b1_r1.csv",
+      "raw_stdout": "raw/c1_b1_r1.stdout.txt",
+      "client_mem_peak_mib": 428,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.03923302172970965,
+        "triton_compute_infer_ms": 0.2556762211353928,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 21.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 1,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:33:05.343+00:00",
+      "ended_at": "2026-12-17T10:33:23.515+00:00",
+      "raw_csv": "raw/c1_b1_r2.csv",
+      "raw_stdout": "raw/c1_b1_r2.stdout.txt",
+      "client_mem_peak_mib": 428,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.04054759857511363,
+        "triton_compute_infer_ms": 0.2561130082299472,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 21.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 1,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:33:23.524+00:00",
+      "ended_at": "2026-12-17T10:33:41.693+00:00",
+      "raw_csv": "raw/c1_b1_r3.csv",
+      "raw_stdout": "raw/c1_b1_r3.stdout.txt",
+      "client_mem_peak_mib": 428,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.04022505399568035,
+        "triton_compute_infer_ms": 0.25811675408824436,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 21.0
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 1,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:33:41.704+00:00",
+      "ended_at": "2026-12-17T10:33:59.860+00:00",
+      "raw_csv": "raw/warmup/c1_b8_w1.csv",
+      "raw_stdout": "raw/warmup/c1_b8_w1.stdout.txt",
+      "client_mem_peak_mib": 413,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.04031195376374401,
+        "triton_compute_infer_ms": 0.28126677473921624
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:33:59.869+00:00",
+      "ended_at": "2026-12-17T10:34:18.031+00:00",
+      "raw_csv": "raw/c1_b8_r1.csv",
+      "raw_stdout": "raw/c1_b8_r1.stdout.txt",
+      "client_mem_peak_mib": 414,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.040850238161950124,
+        "triton_compute_infer_ms": 0.2782888063883441,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 21.000000000000004
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 8,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:34:18.041+00:00",
+      "ended_at": "2026-12-17T10:34:36.204+00:00",
+      "raw_csv": "raw/c1_b8_r2.csv",
+      "raw_stdout": "raw/c1_b8_r2.stdout.txt",
+      "client_mem_peak_mib": 414,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.04050598469032707,
+        "triton_compute_infer_ms": 0.27553695198329853,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 22.0
       }
     },
     {
@@ -291,16 +298,16 @@
       "batch_size": 8,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:06:18.511+00:00",
-      "ended_at": "2026-12-17T08:06:36.670+00:00",
+      "started_at": "2026-12-17T10:34:36.219+00:00",
+      "ended_at": "2026-12-17T10:34:54.377+00:00",
       "raw_csv": "raw/c1_b8_r3.csv",
       "raw_stdout": "raw/c1_b8_r3.stdout.txt",
-      "client_mem_peak_mib": 427,
+      "client_mem_peak_mib": 412,
       "runtime_metrics": {
-        "triton_queue_ms": 0.042112795206203736,
-        "triton_compute_infer_ms": 0.2827480437081424,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.040681013018424986,
+        "triton_compute_infer_ms": 0.27854065590097465,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 21.0
       }
     },
     {
@@ -309,14 +316,14 @@
       "batch_size": 1,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:06:36.681+00:00",
-      "ended_at": "2026-12-17T08:06:54.930+00:00",
+      "started_at": "2026-12-17T10:34:54.387+00:00",
+      "ended_at": "2026-12-17T10:35:12.635+00:00",
       "raw_csv": "raw/warmup/c2_b1_w1.csv",
       "raw_stdout": "raw/warmup/c2_b1_w1.stdout.txt",
-      "client_mem_peak_mib": 571,
+      "client_mem_peak_mib": 560,
       "runtime_metrics": {
-        "triton_queue_ms": 0.05909169273992721,
-        "triton_compute_infer_ms": 0.2533113466573016
+        "triton_queue_ms": 0.056566108892691896,
+        "triton_compute_infer_ms": 0.2525199023895544
       }
     },
     {
@@ -325,16 +332,16 @@
       "batch_size": 1,
       "index": 1,
       "repeat": 1,
-      "started_at": "2026-12-17T08:06:54.940+00:00",
-      "ended_at": "2026-12-17T08:07:13.190+00:00",
+      "started_at": "2026-12-17T10:35:12.645+00:00",
+      "ended_at": "2026-12-17T10:35:30.891+00:00",
       "raw_csv": "raw/c2_b1_r1.csv",
       "raw_stdout": "raw/c2_b1_r1.stdout.txt",
-      "client_mem_peak_mib": 571,
+      "client_mem_peak_mib": 556,
       "runtime_metrics": {
-        "triton_queue_ms": 0.054592611562840135,
-        "triton_compute_infer_ms": 0.2516603175619438,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.05003960747603215,
+        "triton_compute_infer_ms": 0.2550124277736531,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 40.0
       }
     },
     {
@@ -343,16 +350,16 @@
       "batch_size": 1,
       "index": 2,
       "repeat": 2,
-      "started_at": "2026-12-17T08:07:13.201+00:00",
-      "ended_at": "2026-12-17T08:07:31.449+00:00",
+      "started_at": "2026-12-17T10:35:30.901+00:00",
+      "ended_at": "2026-12-17T10:35:49.151+00:00",
       "raw_csv": "raw/c2_b1_r2.csv",
       "raw_stdout": "raw/c2_b1_r2.stdout.txt",
-      "client_mem_peak_mib": 571,
+      "client_mem_peak_mib": 560,
       "runtime_metrics": {
-        "triton_queue_ms": 0.053251171298376226,
-        "triton_compute_infer_ms": 0.25832854117194015,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.049066044029352905,
+        "triton_compute_infer_ms": 0.25398586359160075,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 37.0
       }
     },
     {
@@ -361,16 +368,16 @@
       "batch_size": 1,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:07:31.460+00:00",
-      "ended_at": "2026-12-17T08:07:49.708+00:00",
+      "started_at": "2026-12-17T10:35:49.161+00:00",
+      "ended_at": "2026-12-17T10:36:07.410+00:00",
       "raw_csv": "raw/c2_b1_r3.csv",
       "raw_stdout": "raw/c2_b1_r3.stdout.txt",
-      "client_mem_peak_mib": 571,
+      "client_mem_peak_mib": 562,
       "runtime_metrics": {
-        "triton_queue_ms": 0.06159938936204403,
-        "triton_compute_infer_ms": 0.25443532058492685,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.05058266345971264,
+        "triton_compute_infer_ms": 0.2558158111272865,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 37.0
       }
     },
     {
@@ -379,14 +386,14 @@
       "batch_size": 8,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:07:49.721+00:00",
-      "ended_at": "2026-12-17T08:08:07.957+00:00",
+      "started_at": "2026-12-17T10:36:07.421+00:00",
+      "ended_at": "2026-12-17T10:36:25.654+00:00",
       "raw_csv": "raw/warmup/c2_b8_w1.csv",
       "raw_stdout": "raw/warmup/c2_b8_w1.stdout.txt",
-      "client_mem_peak_mib": 550,
+      "client_mem_peak_mib": 534,
       "runtime_metrics": {
-        "triton_queue_ms": 0.041699258786395715,
-        "triton_compute_infer_ms": 0.27761240557506117
+        "triton_queue_ms": 0.038939855855855854,
+        "triton_compute_infer_ms": 0.28336025225225225
       }
     },
     {
@@ -395,16 +402,16 @@
       "batch_size": 8,
       "index": 1,
       "repeat": 1,
-      "started_at": "2026-12-17T08:08:07.967+00:00",
-      "ended_at": "2026-12-17T08:08:26.200+00:00",
+      "started_at": "2026-12-17T10:36:25.664+00:00",
+      "ended_at": "2026-12-17T10:36:43.899+00:00",
       "raw_csv": "raw/c2_b8_r1.csv",
       "raw_stdout": "raw/c2_b8_r1.stdout.txt",
-      "client_mem_peak_mib": 548,
+      "client_mem_peak_mib": 535,
       "runtime_metrics": {
-        "triton_queue_ms": 0.03920541412692722,
-        "triton_compute_infer_ms": 0.2858722481176049,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.03884157315455491,
+        "triton_compute_infer_ms": 0.28100577205750543,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 39.0
       }
     },
     {
@@ -413,16 +420,16 @@
       "batch_size": 8,
       "index": 2,
       "repeat": 2,
-      "started_at": "2026-12-17T08:08:26.211+00:00",
-      "ended_at": "2026-12-17T08:08:44.441+00:00",
+      "started_at": "2026-12-17T10:36:43.908+00:00",
+      "ended_at": "2026-12-17T10:37:02.139+00:00",
       "raw_csv": "raw/c2_b8_r2.csv",
       "raw_stdout": "raw/c2_b8_r2.stdout.txt",
-      "client_mem_peak_mib": 553,
+      "client_mem_peak_mib": 535,
       "runtime_metrics": {
-        "triton_queue_ms": 0.041423678096176864,
-        "triton_compute_infer_ms": 0.2757021403928748,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.043861847303023775,
+        "triton_compute_infer_ms": 0.2780333261509732,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 41.0
       }
     },
     {
@@ -431,16 +438,16 @@
       "batch_size": 8,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:08:44.452+00:00",
-      "ended_at": "2026-12-17T08:09:02.688+00:00",
+      "started_at": "2026-12-17T10:37:02.148+00:00",
+      "ended_at": "2026-12-17T10:37:20.384+00:00",
       "raw_csv": "raw/c2_b8_r3.csv",
       "raw_stdout": "raw/c2_b8_r3.stdout.txt",
-      "client_mem_peak_mib": 548,
+      "client_mem_peak_mib": 534,
       "runtime_metrics": {
-        "triton_queue_ms": 0.03932870651204282,
-        "triton_compute_infer_ms": 0.2763863336306869,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.04009702677347189,
+        "triton_compute_infer_ms": 0.2756618676481201,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 40.0
       }
     },
     {
@@ -449,14 +456,14 @@
       "batch_size": 1,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:09:02.700+00:00",
-      "ended_at": "2026-12-17T08:09:21.096+00:00",
+      "started_at": "2026-12-17T10:37:20.394+00:00",
+      "ended_at": "2026-12-17T10:37:38.786+00:00",
       "raw_csv": "raw/warmup/c4_b1_w1.csv",
       "raw_stdout": "raw/warmup/c4_b1_w1.stdout.txt",
-      "client_mem_peak_mib": 799,
+      "client_mem_peak_mib": 794,
       "runtime_metrics": {
-        "triton_queue_ms": 0.10141023628912721,
-        "triton_compute_infer_ms": 0.28577590025285554
+        "triton_queue_ms": 0.08949119966934178,
+        "triton_compute_infer_ms": 0.27512565012227463
       }
     },
     {
@@ -465,16 +472,16 @@
       "batch_size": 1,
       "index": 1,
       "repeat": 1,
-      "started_at": "2026-12-17T08:09:21.107+00:00",
-      "ended_at": "2026-12-17T08:09:39.495+00:00",
+      "started_at": "2026-12-17T10:37:38.795+00:00",
+      "ended_at": "2026-12-17T10:37:57.184+00:00",
       "raw_csv": "raw/c4_b1_r1.csv",
       "raw_stdout": "raw/c4_b1_r1.stdout.txt",
-      "client_mem_peak_mib": 802,
+      "client_mem_peak_mib": 791,
       "runtime_metrics": {
-        "triton_queue_ms": 0.09614133026963984,
-        "triton_compute_infer_ms": 0.2823324629658642,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.09659790499896287,
+        "triton_compute_infer_ms": 0.28394033049851347,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 69.0
       }
     },
     {
@@ -483,16 +490,16 @@
       "batch_size": 1,
       "index": 2,
       "repeat": 2,
-      "started_at": "2026-12-17T08:09:39.505+00:00",
-      "ended_at": "2026-12-17T08:09:57.892+00:00",
+      "started_at": "2026-12-17T10:37:57.196+00:00",
+      "ended_at": "2026-12-17T10:38:15.583+00:00",
       "raw_csv": "raw/c4_b1_r2.csv",
       "raw_stdout": "raw/c4_b1_r2.stdout.txt",
-      "client_mem_peak_mib": 800,
+      "client_mem_peak_mib": 798,
       "runtime_metrics": {
-        "triton_queue_ms": 0.10466410959861604,
-        "triton_compute_infer_ms": 0.2874257430932951,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.0834375052846972,
+        "triton_compute_infer_ms": 0.27115786447499707,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 70.5
       }
     },
     {
@@ -501,16 +508,16 @@
       "batch_size": 1,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:09:57.902+00:00",
-      "ended_at": "2026-12-17T08:10:16.286+00:00",
+      "started_at": "2026-12-17T10:38:15.594+00:00",
+      "ended_at": "2026-12-17T10:38:33.987+00:00",
       "raw_csv": "raw/c4_b1_r3.csv",
       "raw_stdout": "raw/c4_b1_r3.stdout.txt",
-      "client_mem_peak_mib": 789,
+      "client_mem_peak_mib": 794,
       "runtime_metrics": {
-        "triton_queue_ms": 0.11321304363287223,
-        "triton_compute_infer_ms": 0.2879913587710252,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.08836247729375879,
+        "triton_compute_infer_ms": 0.2776577612502999,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 72.0
       }
     },
     {
@@ -519,14 +526,14 @@
       "batch_size": 8,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:10:16.296+00:00",
-      "ended_at": "2026-12-17T08:10:34.641+00:00",
+      "started_at": "2026-12-17T10:38:33.997+00:00",
+      "ended_at": "2026-12-17T10:38:52.348+00:00",
       "raw_csv": "raw/warmup/c4_b8_w1.csv",
       "raw_stdout": "raw/warmup/c4_b8_w1.stdout.txt",
-      "client_mem_peak_mib": 738,
+      "client_mem_peak_mib": 728,
       "runtime_metrics": {
-        "triton_queue_ms": 0.08467769029933818,
-        "triton_compute_infer_ms": 0.31692734117266086
+        "triton_queue_ms": 0.07719713080849862,
+        "triton_compute_infer_ms": 0.3226132846391316
       }
     },
     {
@@ -535,16 +542,16 @@
       "batch_size": 8,
       "index": 1,
       "repeat": 1,
-      "started_at": "2026-12-17T08:10:34.653+00:00",
-      "ended_at": "2026-12-17T08:10:53.009+00:00",
+      "started_at": "2026-12-17T10:38:52.357+00:00",
+      "ended_at": "2026-12-17T10:39:10.702+00:00",
       "raw_csv": "raw/c4_b8_r1.csv",
       "raw_stdout": "raw/c4_b8_r1.stdout.txt",
-      "client_mem_peak_mib": 740,
+      "client_mem_peak_mib": 721,
       "runtime_metrics": {
-        "triton_queue_ms": 0.08318386246049161,
-        "triton_compute_infer_ms": 0.31328053469691786,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 71.0
+        "triton_queue_ms": 0.08205254991629579,
+        "triton_compute_infer_ms": 0.32297774692744274,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 74.0
       }
     },
     {
@@ -553,16 +560,16 @@
       "batch_size": 8,
       "index": 2,
       "repeat": 2,
-      "started_at": "2026-12-17T08:10:53.020+00:00",
-      "ended_at": "2026-12-17T08:11:11.383+00:00",
+      "started_at": "2026-12-17T10:39:10.712+00:00",
+      "ended_at": "2026-12-17T10:39:29.066+00:00",
       "raw_csv": "raw/c4_b8_r2.csv",
       "raw_stdout": "raw/c4_b8_r2.stdout.txt",
-      "client_mem_peak_mib": 744,
+      "client_mem_peak_mib": 729,
       "runtime_metrics": {
-        "triton_queue_ms": 0.08862088387343352,
-        "triton_compute_infer_ms": 0.3138853418622895,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.07634006788427349,
+        "triton_compute_infer_ms": 0.3232867706481332,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 76.0
       }
     },
     {
@@ -571,16 +578,16 @@
       "batch_size": 8,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:11:11.393+00:00",
-      "ended_at": "2026-12-17T08:11:29.740+00:00",
+      "started_at": "2026-12-17T10:39:29.075+00:00",
+      "ended_at": "2026-12-17T10:39:47.441+00:00",
       "raw_csv": "raw/c4_b8_r3.csv",
       "raw_stdout": "raw/c4_b8_r3.stdout.txt",
-      "client_mem_peak_mib": 735,
+      "client_mem_peak_mib": 723,
       "runtime_metrics": {
-        "triton_queue_ms": 0.09464865030174524,
-        "triton_compute_infer_ms": 0.32080337628445604,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.07303032149312537,
+        "triton_compute_infer_ms": 0.32236077093360954,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 78.0
       }
     },
     {
@@ -589,14 +596,14 @@
       "batch_size": 1,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:11:29.750+00:00",
-      "ended_at": "2026-12-17T08:11:48.389+00:00",
+      "started_at": "2026-12-17T10:39:47.450+00:00",
+      "ended_at": "2026-12-17T10:40:06.122+00:00",
       "raw_csv": "raw/warmup/c8_b1_w1.csv",
       "raw_stdout": "raw/warmup/c8_b1_w1.stdout.txt",
-      "client_mem_peak_mib": 1182,
+      "client_mem_peak_mib": 1162,
       "runtime_metrics": {
-        "triton_queue_ms": 0.18529288756810303,
-        "triton_compute_infer_ms": 0.33024253590886576
+        "triton_queue_ms": 0.1893091891784285,
+        "triton_compute_infer_ms": 0.3223576732426891
       }
     },
     {
@@ -605,16 +612,16 @@
       "batch_size": 1,
       "index": 1,
       "repeat": 1,
-      "started_at": "2026-12-17T08:11:48.400+00:00",
-      "ended_at": "2026-12-17T08:12:07.042+00:00",
+      "started_at": "2026-12-17T10:40:06.132+00:00",
+      "ended_at": "2026-12-17T10:40:24.783+00:00",
       "raw_csv": "raw/c8_b1_r1.csv",
       "raw_stdout": "raw/c8_b1_r1.stdout.txt",
-      "client_mem_peak_mib": 1176,
+      "client_mem_peak_mib": 1154,
       "runtime_metrics": {
-        "triton_queue_ms": 0.19264611928630096,
-        "triton_compute_infer_ms": 0.3427609325983909,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.1905969676874849,
+        "triton_compute_infer_ms": 0.31568984607346673,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 56.00000000000001
       }
     },
     {
@@ -623,16 +630,16 @@
       "batch_size": 1,
       "index": 2,
       "repeat": 2,
-      "started_at": "2026-12-17T08:12:07.053+00:00",
-      "ended_at": "2026-12-17T08:12:25.688+00:00",
+      "started_at": "2026-12-17T10:40:24.794+00:00",
+      "ended_at": "2026-12-17T10:40:43.419+00:00",
       "raw_csv": "raw/c8_b1_r2.csv",
       "raw_stdout": "raw/c8_b1_r2.stdout.txt",
-      "client_mem_peak_mib": 1170,
+      "client_mem_peak_mib": 1157,
       "runtime_metrics": {
-        "triton_queue_ms": 0.19229504859600458,
-        "triton_compute_infer_ms": 0.34581417765980804,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.19045702583870386,
+        "triton_compute_infer_ms": 0.31720367805015154,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 56.00000000000001
       }
     },
     {
@@ -641,16 +648,16 @@
       "batch_size": 1,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:12:25.699+00:00",
-      "ended_at": "2026-12-17T08:12:44.335+00:00",
+      "started_at": "2026-12-17T10:40:43.428+00:00",
+      "ended_at": "2026-12-17T10:41:02.069+00:00",
       "raw_csv": "raw/c8_b1_r3.csv",
       "raw_stdout": "raw/c8_b1_r3.stdout.txt",
       "client_mem_peak_mib": 1168,
       "runtime_metrics": {
-        "triton_queue_ms": 0.1866352556778319,
-        "triton_compute_infer_ms": 0.33955264898671,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.18420151527140372,
+        "triton_compute_infer_ms": 0.3346255637759139,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 56.00000000000001
       }
     },
     {
@@ -659,14 +666,14 @@
       "batch_size": 8,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:12:44.346+00:00",
-      "ended_at": "2026-12-17T08:13:02.813+00:00",
+      "started_at": "2026-12-17T10:41:02.079+00:00",
+      "ended_at": "2026-12-17T10:41:20.513+00:00",
       "raw_csv": "raw/warmup/c8_b8_w1.csv",
       "raw_stdout": "raw/warmup/c8_b8_w1.stdout.txt",
-      "client_mem_peak_mib": 908,
+      "client_mem_peak_mib": 866,
       "runtime_metrics": {
-        "triton_queue_ms": 0.2155405500498446,
-        "triton_compute_infer_ms": 0.5604769102210755
+        "triton_queue_ms": 0.2111301370916868,
+        "triton_compute_infer_ms": 0.5634534949917683
       }
     },
     {
@@ -675,16 +682,16 @@
       "batch_size": 8,
       "index": 1,
       "repeat": 1,
-      "started_at": "2026-12-17T08:13:02.823+00:00",
-      "ended_at": "2026-12-17T08:13:21.295+00:00",
+      "started_at": "2026-12-17T10:41:20.523+00:00",
+      "ended_at": "2026-12-17T10:41:38.987+00:00",
       "raw_csv": "raw/c8_b8_r1.csv",
       "raw_stdout": "raw/c8_b8_r1.stdout.txt",
-      "client_mem_peak_mib": 913,
+      "client_mem_peak_mib": 872,
       "runtime_metrics": {
-        "triton_queue_ms": 0.20766043503821283,
-        "triton_compute_infer_ms": 0.5529636684303352,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.229027848256045,
+        "triton_compute_infer_ms": 0.5734342004707609,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 93.0
       }
     },
     {
@@ -693,16 +700,16 @@
       "batch_size": 8,
       "index": 2,
       "repeat": 2,
-      "started_at": "2026-12-17T08:13:21.306+00:00",
-      "ended_at": "2026-12-17T08:13:39.750+00:00",
+      "started_at": "2026-12-17T10:41:38.996+00:00",
+      "ended_at": "2026-12-17T10:41:57.444+00:00",
       "raw_csv": "raw/c8_b8_r2.csv",
       "raw_stdout": "raw/c8_b8_r2.stdout.txt",
-      "client_mem_peak_mib": 895,
+      "client_mem_peak_mib": 864,
       "runtime_metrics": {
-        "triton_queue_ms": 0.201525169023204,
-        "triton_compute_infer_ms": 0.5468349068678382,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 100.0
+        "triton_queue_ms": 0.22796861470193983,
+        "triton_compute_infer_ms": 0.5714426914010138,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 98.0
       }
     },
     {
@@ -711,16 +718,16 @@
       "batch_size": 8,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:13:39.760+00:00",
-      "ended_at": "2026-12-17T08:13:58.225+00:00",
+      "started_at": "2026-12-17T10:41:57.453+00:00",
+      "ended_at": "2026-12-17T10:42:15.892+00:00",
       "raw_csv": "raw/c8_b8_r3.csv",
       "raw_stdout": "raw/c8_b8_r3.stdout.txt",
-      "client_mem_peak_mib": 907,
+      "client_mem_peak_mib": 862,
       "runtime_metrics": {
-        "triton_queue_ms": 0.21057311478330587,
-        "triton_compute_infer_ms": 0.5586292963936276,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.21706694689991962,
+        "triton_compute_infer_ms": 0.5732884651047784,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 94.0
       }
     },
     {
@@ -729,14 +736,14 @@
       "batch_size": 1,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:13:58.236+00:00",
-      "ended_at": "2026-12-17T08:14:17.405+00:00",
+      "started_at": "2026-12-17T10:42:15.901+00:00",
+      "ended_at": "2026-12-17T10:42:35.077+00:00",
       "raw_csv": "raw/warmup/c16_b1_w1.csv",
       "raw_stdout": "raw/warmup/c16_b1_w1.stdout.txt",
-      "client_mem_peak_mib": 1831,
+      "client_mem_peak_mib": 1799,
       "runtime_metrics": {
-        "triton_queue_ms": 0.23855041519065576,
-        "triton_compute_infer_ms": 0.4005975025609624
+        "triton_queue_ms": 0.24434443625730315,
+        "triton_compute_infer_ms": 0.36967646802856857
       }
     },
     {
@@ -745,16 +752,16 @@
       "batch_size": 1,
       "index": 1,
       "repeat": 1,
-      "started_at": "2026-12-17T08:14:17.416+00:00",
-      "ended_at": "2026-12-17T08:14:36.573+00:00",
+      "started_at": "2026-12-17T10:42:35.086+00:00",
+      "ended_at": "2026-12-17T10:42:54.266+00:00",
       "raw_csv": "raw/c16_b1_r1.csv",
       "raw_stdout": "raw/c16_b1_r1.stdout.txt",
       "client_mem_peak_mib": 1828,
       "runtime_metrics": {
-        "triton_queue_ms": 0.2423686245837308,
-        "triton_compute_infer_ms": 0.4027140466221504,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.5
+        "triton_queue_ms": 0.2351135375141057,
+        "triton_compute_infer_ms": 0.3758947132641894,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 49.0
       }
     },
     {
@@ -763,16 +770,16 @@
       "batch_size": 1,
       "index": 2,
       "repeat": 2,
-      "started_at": "2026-12-17T08:14:36.583+00:00",
-      "ended_at": "2026-12-17T08:14:55.730+00:00",
+      "started_at": "2026-12-17T10:42:54.275+00:00",
+      "ended_at": "2026-12-17T10:43:13.459+00:00",
       "raw_csv": "raw/c16_b1_r2.csv",
       "raw_stdout": "raw/c16_b1_r2.stdout.txt",
-      "client_mem_peak_mib": 1841,
+      "client_mem_peak_mib": 1811,
       "runtime_metrics": {
-        "triton_queue_ms": 0.2425404767213827,
-        "triton_compute_infer_ms": 0.4036936359010423,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.23562205847670653,
+        "triton_compute_infer_ms": 0.37629538042071475,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 49.0
       }
     },
     {
@@ -781,16 +788,16 @@
       "batch_size": 1,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:14:55.740+00:00",
-      "ended_at": "2026-12-17T08:15:14.936+00:00",
+      "started_at": "2026-12-17T10:43:13.468+00:00",
+      "ended_at": "2026-12-17T10:43:32.632+00:00",
       "raw_csv": "raw/c16_b1_r3.csv",
       "raw_stdout": "raw/c16_b1_r3.stdout.txt",
-      "client_mem_peak_mib": 1852,
+      "client_mem_peak_mib": 1799,
       "runtime_metrics": {
-        "triton_queue_ms": 0.2412785451015144,
-        "triton_compute_infer_ms": 0.40312036101531323,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.2438732032525996,
+        "triton_compute_infer_ms": 0.3636732695135631,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 49.0
       }
     },
     {
@@ -799,14 +806,14 @@
       "batch_size": 8,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:15:14.946+00:00",
-      "ended_at": "2026-12-17T08:15:33.524+00:00",
+      "started_at": "2026-12-17T10:43:32.643+00:00",
+      "ended_at": "2026-12-17T10:43:51.203+00:00",
       "raw_csv": "raw/warmup/c16_b8_w1.csv",
       "raw_stdout": "raw/warmup/c16_b8_w1.stdout.txt",
-      "client_mem_peak_mib": 1033,
+      "client_mem_peak_mib": 987,
       "runtime_metrics": {
-        "triton_queue_ms": 0.6269431005404341,
-        "triton_compute_infer_ms": 0.9015276556979478
+        "triton_queue_ms": 0.7571918964401294,
+        "triton_compute_infer_ms": 0.9476387443365696
       }
     },
     {
@@ -815,16 +822,16 @@
       "batch_size": 8,
       "index": 1,
       "repeat": 1,
-      "started_at": "2026-12-17T08:15:33.536+00:00",
-      "ended_at": "2026-12-17T08:15:52.170+00:00",
+      "started_at": "2026-12-17T10:43:51.213+00:00",
+      "ended_at": "2026-12-17T10:44:09.786+00:00",
       "raw_csv": "raw/c16_b8_r1.csv",
       "raw_stdout": "raw/c16_b8_r1.stdout.txt",
-      "client_mem_peak_mib": 1037,
+      "client_mem_peak_mib": 985,
       "runtime_metrics": {
-        "triton_queue_ms": 0.6742146068525975,
-        "triton_compute_infer_ms": 0.9043378251525408,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.7651171597939479,
+        "triton_compute_infer_ms": 0.9483090911444177,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 100.0
       }
     },
     {
@@ -833,15 +840,15 @@
       "batch_size": 8,
       "index": 2,
       "repeat": 2,
-      "started_at": "2026-12-17T08:15:52.182+00:00",
-      "ended_at": "2026-12-17T08:16:10.791+00:00",
+      "started_at": "2026-12-17T10:44:09.796+00:00",
+      "ended_at": "2026-12-17T10:44:28.337+00:00",
       "raw_csv": "raw/c16_b8_r2.csv",
       "raw_stdout": "raw/c16_b8_r2.stdout.txt",
-      "client_mem_peak_mib": 1029,
+      "client_mem_peak_mib": 980,
       "runtime_metrics": {
-        "triton_queue_ms": 0.7195101322895506,
-        "triton_compute_infer_ms": 0.9073133701630085,
-        "gpu_vram_peak_mib": 4668.0,
+        "triton_queue_ms": 0.852446307894634,
+        "triton_compute_infer_ms": 0.9531804710998841,
+        "gpu_vram_peak_mib": 306.0,
         "gpu_util_mean_pct": 100.0
       }
     },
@@ -851,15 +858,15 @@
       "batch_size": 8,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:16:10.801+00:00",
-      "ended_at": "2026-12-17T08:16:29.430+00:00",
+      "started_at": "2026-12-17T10:44:28.347+00:00",
+      "ended_at": "2026-12-17T10:44:46.910+00:00",
       "raw_csv": "raw/c16_b8_r3.csv",
       "raw_stdout": "raw/c16_b8_r3.stdout.txt",
-      "client_mem_peak_mib": 1027,
+      "client_mem_peak_mib": 979,
       "runtime_metrics": {
-        "triton_queue_ms": 0.8425818612907631,
-        "triton_compute_infer_ms": 0.9097847611008355,
-        "gpu_vram_peak_mib": 4668.0,
+        "triton_queue_ms": 0.802528724044932,
+        "triton_compute_infer_ms": 0.9591935665470922,
+        "gpu_vram_peak_mib": 306.0,
         "gpu_util_mean_pct": 100.0
       }
     },
@@ -869,14 +876,14 @@
       "batch_size": 1,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:16:29.440+00:00",
-      "ended_at": "2026-12-17T08:16:49.192+00:00",
+      "started_at": "2026-12-17T10:44:46.919+00:00",
+      "ended_at": "2026-12-17T10:45:06.736+00:00",
       "raw_csv": "raw/warmup/c32_b1_w1.csv",
       "raw_stdout": "raw/warmup/c32_b1_w1.stdout.txt",
-      "client_mem_peak_mib": 2660,
+      "client_mem_peak_mib": 2666,
       "runtime_metrics": {
-        "triton_queue_ms": 0.3437236172008016,
-        "triton_compute_infer_ms": 0.4806943791529178
+        "triton_queue_ms": 0.341776477456778,
+        "triton_compute_infer_ms": 0.468275818298241
       }
     },
     {
@@ -885,16 +892,16 @@
       "batch_size": 1,
       "index": 1,
       "repeat": 1,
-      "started_at": "2026-12-17T08:16:49.204+00:00",
-      "ended_at": "2026-12-17T08:17:09.034+00:00",
+      "started_at": "2026-12-17T10:45:06.746+00:00",
+      "ended_at": "2026-12-17T10:45:26.529+00:00",
       "raw_csv": "raw/c32_b1_r1.csv",
       "raw_stdout": "raw/c32_b1_r1.stdout.txt",
-      "client_mem_peak_mib": 2670,
+      "client_mem_peak_mib": 2653,
       "runtime_metrics": {
-        "triton_queue_ms": 0.34351713086922053,
-        "triton_compute_infer_ms": 0.48563811272493385,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.5
+        "triton_queue_ms": 0.3454569280383995,
+        "triton_compute_infer_ms": 0.4806660704241197,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 46.0
       }
     },
     {
@@ -903,16 +910,16 @@
       "batch_size": 1,
       "index": 2,
       "repeat": 2,
-      "started_at": "2026-12-17T08:17:09.044+00:00",
-      "ended_at": "2026-12-17T08:17:28.970+00:00",
+      "started_at": "2026-12-17T10:45:26.538+00:00",
+      "ended_at": "2026-12-17T10:45:46.361+00:00",
       "raw_csv": "raw/c32_b1_r2.csv",
       "raw_stdout": "raw/c32_b1_r2.stdout.txt",
-      "client_mem_peak_mib": 2732,
+      "client_mem_peak_mib": 2696,
       "runtime_metrics": {
-        "triton_queue_ms": 0.345242408773974,
-        "triton_compute_infer_ms": 0.48650628641180715,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 100.0
+        "triton_queue_ms": 0.3417717874824503,
+        "triton_compute_infer_ms": 0.473439108106111,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 45.0
       }
     },
     {
@@ -921,16 +928,16 @@
       "batch_size": 1,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:17:28.981+00:00",
-      "ended_at": "2026-12-17T08:17:48.792+00:00",
+      "started_at": "2026-12-17T10:45:46.370+00:00",
+      "ended_at": "2026-12-17T10:46:06.202+00:00",
       "raw_csv": "raw/c32_b1_r3.csv",
       "raw_stdout": "raw/c32_b1_r3.stdout.txt",
-      "client_mem_peak_mib": 2699,
+      "client_mem_peak_mib": 2683,
       "runtime_metrics": {
-        "triton_queue_ms": 0.34283900020426733,
-        "triton_compute_infer_ms": 0.48815064529906593,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 0.34445902676000806,
+        "triton_compute_infer_ms": 0.47615620792012914,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 44.0
       }
     },
     {
@@ -939,14 +946,14 @@
       "batch_size": 8,
       "index": 1,
       "repeat": null,
-      "started_at": "2026-12-17T08:17:48.802+00:00",
-      "ended_at": "2026-12-17T08:18:07.403+00:00",
+      "started_at": "2026-12-17T10:46:06.210+00:00",
+      "ended_at": "2026-12-17T10:46:24.841+00:00",
       "raw_csv": "raw/warmup/c32_b8_w1.csv",
       "raw_stdout": "raw/warmup/c32_b8_w1.stdout.txt",
-      "client_mem_peak_mib": 1050,
+      "client_mem_peak_mib": 1009,
       "runtime_metrics": {
-        "triton_queue_ms": 4.328638777132071,
-        "triton_compute_infer_ms": 0.9081069636914518
+        "triton_queue_ms": 4.650248479617059,
+        "triton_compute_infer_ms": 0.9584192202560783
       }
     },
     {
@@ -955,16 +962,16 @@
       "batch_size": 8,
       "index": 1,
       "repeat": 1,
-      "started_at": "2026-12-17T08:18:07.414+00:00",
-      "ended_at": "2026-12-17T08:18:26.018+00:00",
+      "started_at": "2026-12-17T10:46:24.852+00:00",
+      "ended_at": "2026-12-17T10:46:43.470+00:00",
       "raw_csv": "raw/c32_b8_r1.csv",
       "raw_stdout": "raw/c32_b8_r1.stdout.txt",
-      "client_mem_peak_mib": 1047,
+      "client_mem_peak_mib": 1001,
       "runtime_metrics": {
-        "triton_queue_ms": 4.347815406831989,
-        "triton_compute_infer_ms": 0.9106293446867841,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 4.653733558733375,
+        "triton_compute_infer_ms": 0.9600589109757542,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 48.0
       }
     },
     {
@@ -973,15 +980,15 @@
       "batch_size": 8,
       "index": 2,
       "repeat": 2,
-      "started_at": "2026-12-17T08:18:26.028+00:00",
-      "ended_at": "2026-12-17T08:18:44.631+00:00",
+      "started_at": "2026-12-17T10:46:43.479+00:00",
+      "ended_at": "2026-12-17T10:47:02.044+00:00",
       "raw_csv": "raw/c32_b8_r2.csv",
       "raw_stdout": "raw/c32_b8_r2.stdout.txt",
-      "client_mem_peak_mib": 1046,
+      "client_mem_peak_mib": 1004,
       "runtime_metrics": {
-        "triton_queue_ms": 4.353330442583732,
-        "triton_compute_infer_ms": 0.912357331539075,
-        "gpu_vram_peak_mib": 4668.0,
+        "triton_queue_ms": 4.656497759733007,
+        "triton_compute_infer_ms": 0.9605337222594506,
+        "gpu_vram_peak_mib": 306.0,
         "gpu_util_mean_pct": 100.0
       }
     },
@@ -991,16 +998,16 @@
       "batch_size": 8,
       "index": 3,
       "repeat": 3,
-      "started_at": "2026-12-17T08:18:44.642+00:00",
-      "ended_at": "2026-12-17T08:19:03.320+00:00",
+      "started_at": "2026-12-17T10:47:02.053+00:00",
+      "ended_at": "2026-12-17T10:47:20.718+00:00",
       "raw_csv": "raw/c32_b8_r3.csv",
       "raw_stdout": "raw/c32_b8_r3.stdout.txt",
-      "client_mem_peak_mib": 1054,
+      "client_mem_peak_mib": 1002,
       "runtime_metrics": {
-        "triton_queue_ms": 4.372573376801135,
-        "triton_compute_infer_ms": 0.9137326730209293,
-        "gpu_vram_peak_mib": 4668.0,
-        "gpu_util_mean_pct": 99.0
+        "triton_queue_ms": 4.68321765733118,
+        "triton_compute_infer_ms": 0.9623194810992504,
+        "gpu_vram_peak_mib": 306.0,
+        "gpu_util_mean_pct": 100.0
       }
     }
   ],

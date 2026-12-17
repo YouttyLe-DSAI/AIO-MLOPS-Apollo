@@ -18,4 +18,4 @@ python3 docs/report/build_data.py
 cd docs/report && latexmk -xelatex report.tex slides.tex
 ```
 
-**Có số đo mới:** chép `summary.csv`, `benchmark.csv`, `metadata.json`, `smoke_test.json`, `benchmark_config.yaml` của run vào `benchmarks/<run>/` rồi build lại. Script lấy run mới nhất của mỗi model và dừng nếu run đó thiếu điểm đo.
+**Có số đo mới:** chép `summary.csv`, `benchmark.csv`, `metadata.json`, `smoke_test.json`, `benchmark_config.yaml` của run vào `benchmarks/<run>/` rồi build lại. Script lấy run mới nhất của mỗi model và dừng nếu run đó thiếu điểm đo. Ảnh trong `img/` chụp từ Portal chạy trên máy dev, bảng version và biểu đồ dùng số thật từ MLflow.
