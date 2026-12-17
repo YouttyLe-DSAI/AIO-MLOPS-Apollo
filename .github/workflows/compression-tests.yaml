@@ -1,0 +1,25 @@
+name: Compression contract
+on:
+  push:
+    branches: [main]
+    paths: &paths ['src/**', 'tests/test_compression.py', 'configs/compression.yaml', 'infra/release/*.py', 'requirements-compression.txt', '.github/workflows/compression-tests.yaml']
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  compression-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-compression.txt
+      - name: Install CPU environment
+        run: |
+          pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements-compression.txt
+      - name: Verify data split, losses, pruning, precision and packaging
+        run: python -m pytest -q tests/test_compression.py

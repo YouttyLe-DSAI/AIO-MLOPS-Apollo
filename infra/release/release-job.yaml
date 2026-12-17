@@ -48,7 +48,7 @@ spec:
           image: python:3.12-slim
           command: ["sh", "-c"]
           args:
-            - pip install -q --no-cache-dir --disable-pip-version-check "mlflow-skinny==3.16.0" boto3 pyyaml
+            - pip install -q --no-cache-dir --disable-pip-version-check "mlflow-skinny==3.16.0" boto3 pyyaml "onnx==1.17.0"
               && python /scripts/fetch_model.py
           env:
             - { name: MODEL_NAME, value: "${MODEL_NAME}" }

@@ -8,6 +8,6 @@ Hiện có:
 
 | Script | Làm gì |
 | --- | --- |
-| [`register_model_version.py`](register_model_version.py) | Đăng ký một thư mục Model version (`model.onnx` + `meta.yaml`, thêm `calibration.cache` cho INT8) lên MLflow registry, để Release / Benchmark dùng được. Xem [`docs/platform-workflow.md`](../docs/platform-workflow.md) |
+| [`register_model_version.py`](register_model_version.py) | Đăng ký một thư mục Model version (`model.onnx` + `meta.yaml`, kèm file bằng chứng nếu có) lên MLflow registry, để Release / Benchmark dùng được. Xem [`docs/platform-workflow.md`](../docs/platform-workflow.md) |
 
 Script vận hành hạ tầng (bật/tắt GPU, teardown) nằm ở [`infra/scripts/`](../infra/scripts/).

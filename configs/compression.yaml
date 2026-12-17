@@ -1,0 +1,47 @@
+# Compressed variants of the CIFAR-10 baseline (src/compression/pipeline.py).
+# Every variant starts from the registered baseline and reuses its split, preprocessing and test set.
+registered_model: resnet18-cifar10
+baseline:
+  model_version_id: resnet18-baseline-fp32-v1   # ONNX for FP16 / INT8, reference for the comparison
+  training_run: 45e197e3a71a47c9a039591572f52d72 # MLflow run that holds baseline/best.pt and the split manifest
+
+seed: 42
+data_root: data
+val_per_class: 500          # same split as configs/baseline.yaml; checked against the baseline's manifest
+calibration_per_class: 100
+batch_size: 128
+eval_batch_size: 500
+precision: amp-fp16         # mixed precision to fit the L4; the baseline was trained in FP32
+
+teacher:                    # Project Handbook: teacher ResNet-50, student ResNet-18
+  arch: resnet50
+  epochs: 100
+  lr: 0.1
+  momentum: 0.9
+  weight_decay: 0.0005
+
+distilled:
+  model_version_id: resnet18-distilled-fp32-v1
+  arch: resnet18
+  epochs: 100
+  lr: 0.1
+  momentum: 0.9
+  weight_decay: 0.0005
+  temperature: 4.0
+  alpha: 0.9                # weight of the teacher term; 1 - alpha on the labels
+
+pruned:
+  model_version_id: resnet18-pruned-fp32-v1
+  ratio: 0.5                # share of channels removed in every prunable group
+  round_to: 8               # channel counts stay multiples of 8
+  epochs: 60                # fine-tuning
+  lr: 0.02
+  momentum: 0.9
+  weight_decay: 0.0005
+
+fp16:
+  model_version_id: resnet18-baseline-fp16-v1
+
+int8:
+  model_version_id: resnet18-baseline-int8-v1
+  methods: [minmax, entropy, percentile]   # the best one on the VALIDATION set is kept

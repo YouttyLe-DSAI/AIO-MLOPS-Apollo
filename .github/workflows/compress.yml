@@ -1,0 +1,52 @@
+# Build the compressed variants of the baseline (FP16, INT8, pruned, distilled) on the L4 and register them in MLflow.
+# The GPU node starts for the Job and goes away about 10 minutes after it (~$1/h while it runs). FP16 and INT8 take
+# minutes; "distilled" also trains the ResNet-50 teacher. Triggered from the Model Portal or from GitHub.
+name: compress
+run-name: compress ${{ inputs.variant }} (${{ inputs.requested_by || github.actor }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Which variant to build (one that is already registered is skipped)
+        type: choice
+        options: [all, fp16, int8, pruned, distilled]
+        required: true
+        default: all
+      requested_by:
+        description: Who asked (set by the Model Portal)
+        required: false
+        default: ""
+
+permissions:
+  id-token: write   # OIDC token for AWS
+  contents: read
+
+concurrency:
+  group: compress-dev
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-northeast-2
+  CLUSTER_NAME: apollo-mlops
+
+jobs:
+  compress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: kubeconfig
+        run: aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Build and register the variants on the L4
+        env:
+          VARIANT: ${{ inputs.variant }}
+          REQUESTED_BY: ${{ inputs.requested_by || github.actor }}
+        run: infra/compression/run_compress.sh "$VARIANT" "$GITHUB_SHA"
