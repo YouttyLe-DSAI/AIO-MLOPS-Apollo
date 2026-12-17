@@ -9,7 +9,7 @@
 \setbeamertemplate{itemize item}{\textcolor{accent}{\small\raisebox{0.2ex}{$\bullet$}}}
 \setlength{\leftmargini}{14pt}\setlength{\parskip}{4pt}
 \newcommand{\vi}[1]{{\color{muted}\small #1}}
-\newcommand{\stat}[2]{\begin{minipage}[t]{.3\textwidth}\centering{\fontsize{28}{32}\selectfont\bfseries\color{accent}#1}\\[3pt]{\small #2}\end{minipage}}
+\newcommand{\stat}[2]{\begin{minipage}[t]{.3\textwidth}\centering{\fontsize{25}{30}\selectfont\bfseries\color{accent}#1}\\[3pt]{\small #2}\end{minipage}}
 \newcommand{\divider}[2]{{\setbeamercolor{background canvas}{bg=accent}\begin{frame}[plain]\vfill{\color{white}\Huge\bfseries #1}\\[8pt]{\color{white}\large #2}\vfill\end{frame}}}
 \newcommand{\stepno}[1]{\tikz[baseline=(n.base)]\node[circle,fill=accent,text=white,inner sep=1.6pt,font=\scriptsize\bfseries](n){#1};}
 \renewcommand{\arraystretch}{1.25}
@@ -53,7 +53,7 @@
 \end{frame}
 
 \begin{frame}{Bốn cách nén}
-\begin{tabularx}{\textwidth}{@{}p{30mm}Lp{36mm}@{}}\toprule
+\begin{tabularx}{\textwidth}{@{}p{30mm}L>{\raggedright\arraybackslash}p{44mm}@{}}\toprule
 \dotc{chalf} \textbf{FP16} & số 32 bit $\to$ 16 bit & không train lại\\
 \dotc{cint} \textbf{INT8} & số 32 bit $\to$ số nguyên 8 bit & \calImages{} ảnh để lấy thang đo\\
 \dotc{cprune} \textbf{Pruning} & bỏ 50 \% số kênh của mọi lớp & train thêm 60 epoch\\

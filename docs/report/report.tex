@@ -451,7 +451,7 @@ infra/scripts/teardown.sh verify     # kiểm tra không còn gì tính tiền
 \medskip\textbf{Khác kế hoạch ban đầu:} dùng CIFAR-10 thay CIFAR-100; baseline là ResNet-18 thay vì ResNet-50 (ResNet-50 làm thầy cho distillation); đo trên L4 của AWS thay vì RTX 4090; làm thêm Portal, GitOps và tự bật tắt GPU.
 
 \section{Truy vết số liệu}
-Mọi số trong tài liệu do \code{docs/report/build\_data.py} đọc từ \code{benchmarks/}. Log gốc của từng lần đo nằm trong MLflow, experiment \code{benchmark}.
+Số trong các bảng và biểu đồ kết quả do \code{docs/report/build\_data.py} đọc từ \code{benchmarks/}. Riêng Top-1 của thầy, số của lần đo FP16 đầu, thời gian chạy và chi phí được ghi tay từ MLflow, log và bảng giá AWS. Log gốc của từng lần đo nằm trong MLflow, experiment \code{benchmark}.
 
 {\small\begin{tabularx}{\textwidth}{@{}P{25mm}P{14mm}L@{}}\toprule
 Model & Version & Thư mục trong \code{benchmarks/}\\\midrule

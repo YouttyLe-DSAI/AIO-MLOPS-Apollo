@@ -5,7 +5,7 @@
 | `report.tex` → `report.pdf` | Kết quả (Phần A), hướng dẫn người dùng (B), cài đặt và phát triển (C) |
 | `slides.tex` → `slides.pdf` | Bản trình bày, ít chữ |
 | `common.tex` | Font, màu, biểu đồ dùng chung |
-| `build_data.py` | Đọc `benchmarks/`, sinh mọi con số và dữ liệu biểu đồ vào `gen/` (không commit, không sửa tay) |
+| `build_data.py` | Đọc `benchmarks/`, sinh số đo và dữ liệu biểu đồ vào `gen/` (không commit, không sửa tay) |
 | `examples/predict.py` | Gửi một ảnh tới Triton |
 
 **Lấy PDF:** GitHub → Actions → `docs` → run mới nhất → Artifacts. Workflow tự chạy khi thư mục này hoặc `benchmarks/` thay đổi.

@@ -3,7 +3,7 @@
     python3 docs/report/build_data.py
 
 Writes docs/report/gen/: numbers.tex (one LaTeX macro per number, e.g. \\intMax) and one CSV per chart series.
-Standard library only. No number of a benchmark is typed by hand in report.tex or slides.tex.
+Standard library only. The result tables and charts of report.tex and slides.tex use only these values.
 """
 
 from __future__ import annotations
