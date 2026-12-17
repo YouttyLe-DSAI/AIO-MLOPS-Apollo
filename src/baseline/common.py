@@ -119,12 +119,14 @@ def preprocessing(train=False):
 
 def prepare(c):
     root = Path(c["data_root"])
+    # Another training seed must not move images between the splits, or runs could not be compared.
+    seed = c.get("split_seed", c["seed"])
     raw = datasets.CIFAR10(root, train=True, download=True)
     test = datasets.CIFAR10(root, train=False, download=True)
-    indices = split_indices(raw.targets, c["seed"], c["val_per_class"], c["calibration_per_class"])
+    indices = split_indices(raw.targets, seed, c["val_per_class"], c["calibration_per_class"])
     files = sorted((root / raw.base_folder).glob("*"))
     manifest = {
-        "dataset": "CIFAR-10", "seed": c["seed"], "source": raw.url,
+        "dataset": "CIFAR-10", "seed": seed, "source": raw.url,
         "archive_md5": raw.tgz_md5, "files_sha256": {f.name: sha256(f) for f in files if f.is_file()},
         "indices": indices, "test_indices": list(range(len(test))),
         "counts": {**{k: len(v) for k, v in indices.items()}, "test": len(test)},
@@ -133,7 +135,7 @@ def prepare(c):
         "class_order": CLASSES, "mean": MEAN, "std": STD,
         "input": {"shape": ["N", 3, 32, 32], "dtype": "float32", "layout": "NCHW", "color": "RGB", "scale": "uint8 / 255 then (x - mean) / std"},
     }
-    destination = root / f"manifest_seed{c['seed']}_val{c['val_per_class']}_cal{c['calibration_per_class']}.json"
+    destination = root / f"manifest_seed{seed}_val{c['val_per_class']}_cal{c['calibration_per_class']}.json"
     if destination.exists() and json.loads(destination.read_text()) != json.loads(json.dumps(manifest)):
         raise RuntimeError("Existing manifest differs: dataset or split has changed")
     write_json(destination, manifest)

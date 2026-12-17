@@ -1,0 +1,62 @@
+# Training flow: train the baseline ResNet-18 on the L4 from a published dataset version, then gate and register it.
+# "trial" = 3 epochs, never registered. "full" = 100 epochs, registered only when it passes configs/training.yaml.
+# The GPU node starts for the Job and goes away about 10 minutes after it (~$1/h). Triggered from the Portal or GitHub.
+name: train
+run-name: train ${{ inputs.mode }} seed ${{ inputs.seed }} (${{ inputs.requested_by || github.actor }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: trial (3 epochs, not registered) or full (100 epochs)
+        type: choice
+        options: [trial, full]
+        required: true
+        default: trial
+      seed:
+        description: Training seed (the data split does not depend on it)
+        required: false
+        default: "42"
+      dataset:
+        description: Dataset version, e.g. cifar10-v1
+        required: false
+        default: latest
+      requested_by:
+        description: Who asked (set by the Model Portal)
+        required: false
+        default: ""
+
+permissions:
+  id-token: write   # OIDC token for AWS
+  contents: read
+
+concurrency:
+  group: compress-dev   # shared with compress.yml: one L4 for building models, one for release and benchmark
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-northeast-2
+  CLUSTER_NAME: apollo-mlops
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: kubeconfig
+        run: aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Train and register the baseline
+        env:
+          MODE: ${{ inputs.mode }}
+          SEED: ${{ inputs.seed }}
+          DATASET: ${{ inputs.dataset }}
+          REQUESTED_BY: ${{ inputs.requested_by || github.actor }}
+        run: infra/training/run_job.sh "$MODE" "$GITHUB_SHA"

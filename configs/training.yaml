@@ -1,0 +1,8 @@
+# Rules of the training flow (src/baseline/pipeline.py): when a newly trained baseline may be registered.
+registered_model: resnet18-cifar10
+id_prefix: resnet18-baseline-fp32        # the next free number is used: ...-v2, ...-v3
+reference: resnet18-baseline-fp32-v1     # the baseline the variants are built from (configs/compression.yaml)
+trial_epochs: 3                          # "trial": proves the flow works, never registers
+gate:
+  min_top1: 0.94
+  max_drop_pp: 0.5                       # percentage points below the reference

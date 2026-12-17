@@ -75,7 +75,8 @@ def record_download_provenance(c, out, manifest, resume_epoch=None):
     return target.name
 
 
-def train(c, resume=None):
+def train(c, resume=None, *, tags=None, artifact_path=None):
+    """`tags` are added to the MLflow run; `artifact_path` is the folder its files go to (default: the root)."""
     hardware = setup(c)
     if c["device"] == "cuda":
         torch.cuda.reset_peak_memory_stats()
@@ -142,6 +143,8 @@ def train(c, resume=None):
         write_json(out / "mlflow_run.json", {"run_id": run.info.run_id, "tracking_uri": tracking_uri, "experiment_id": run.info.experiment_id})
         mlflow.log_params(c)
         mlflow.set_tags({"precision": "fp32", "dataset": "cifar10", "weights": "random", "stem": "cifar-3x3-no-maxpool", "resume_from_epoch": start})
+        if tags:
+            mlflow.set_tags(tags)
         if c.get("target_gpu"):
             mlflow.set_tags({"target_gpu": c["target_gpu"], "execution_gpu": env["gpu"] or "cpu"})
         history_path = out / "history.csv"
@@ -213,8 +216,9 @@ def train(c, resume=None):
         filenames = {"config.yaml", "dataset_manifest.json", "environment.json", "requirements.lock.txt", "history.csv", "test_metrics.json", "test_predictions.csv", "summary.json", "best.pt", environment_file, requirements_file}
         filenames.update(path.name for path in out.glob('download_provenance*.json'))
         for filename in sorted(filenames):
-            mlflow.log_artifact(str(out / filename))
+            mlflow.log_artifact(str(out / filename), artifact_path)
         print(json.dumps(summary), flush=True)
+    return summary
 
 
 def main():

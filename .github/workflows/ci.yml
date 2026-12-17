@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: for f in infra/scripts/*.sh infra/release/*.sh infra/benchmark/*.sh; do bash -n "$f" && echo "ok $f"; done
+      - run: for f in infra/scripts/*.sh infra/release/*.sh infra/benchmark/*.sh infra/compression/*.sh infra/training/*.sh; do bash -n "$f" && echo "ok $f"; done
       - run: python3 -m py_compile infra/release/*.py infra/benchmark/*.py scripts/*.py && echo ok
 
   portal:
