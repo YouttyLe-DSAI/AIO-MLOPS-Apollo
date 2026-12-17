@@ -1,7 +1,10 @@
 \documentclass[10pt,a4paper]{article}
 \usepackage[a4paper,margin=21mm,top=20mm,bottom=20mm]{geometry}
 \input{common.tex}
-\usepackage{titlesec,enumitem,fancyhdr,caption}
+\usepackage{titlesec,enumitem,fancyhdr,caption,float,titletoc}
+\setcounter{tocdepth}{1}
+\titlecontents{part}[0pt]{\addvspace{5pt}\bfseries\color{accent}}{}{}{\hfill\contentspage}
+\titlecontents{section}[18pt]{\vspace{1pt}}{\contentslabel{18pt}}{}{\titlerule*[6pt]{.}\contentspage}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={Apollo: nén model và phục vụ qua Triton},pdfauthor={Nhóm Apollo}}
 \renewcommand{\contentsname}{Nội dung}\renewcommand{\figurename}{Hình}\renewcommand{\tablename}{Bảng}
@@ -22,7 +25,7 @@
 {\color{accent}\rule{28mm}{2.5pt}}\\[8pt]
 {\LARGE\bfseries Apollo}\\[4pt]
 {\Large Nén model và phục vụ qua Triton:\\ kết quả đo và hướng dẫn sử dụng từ đầu đến cuối}\\[8pt]
-{\color{muted}Nhóm Apollo: Tuấn, Hoàng, Mạnh, Nam\quad·\quad Tháng 12/2026\quad·\quad \url{https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo}}
+{\color{muted}Nhóm Apollo: Tuấn, Hoàng, Mạnh, Nam\quad·\quad Tháng 12/2026\\ \url{https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo}}
 
 \vspace{6pt}
 \section*{Tóm tắt}
@@ -30,7 +33,7 @@
 
 \textbf{Trả lời:} nhanh hơn rõ rệt, nhưng bộ nhớ GPU giảm rất ít. Bản \textbf{INT8} nhanh gấp \textbf{\intSpeed{} lần} baseline và Top-1 chỉ đổi \intDelta{} điểm \%.
 
-\begin{table}[h]\centering\small
+\begin{table}[H]\centering\small
 \begin{tabularx}{\textwidth}{@{}Lrrrrrr@{}}\toprule
 Model & Top-1 & So với baseline & Tối đa (ảnh/s) & Nhanh gấp & p95, 1 ảnh & VRAM \\\midrule
 \dotc{cbase} Baseline FP32 & \baseTop{} \% & mốc & \baseMax & 1 & \basePnf{} ms & \baseVram{} MiB\\
@@ -52,11 +55,11 @@ Model & Top-1 & So với baseline & Tối đa (ảnh/s) & Nhanh gấp & p95, 1 �
 \clearpage
 
 % =====================================================================
-\part*{Phần A. Kết quả}\addcontentsline{toc}{part}{Phần A. Kết quả}
+\part*{Phần A. Kết quả}
 \section{Hệ thống làm gì}
 Một model đi qua năm bước. Mỗi bước là một nút trên trang web \textbf{Model Portal}, và mọi kết quả đều quay về MLflow.
 
-\begin{figure}[h]\centering
+\begin{figure}[H]\centering
 \begin{tikzpicture}[node distance=5mm and 6mm]
 \node[box](a){\textcolor{accent}{\faUpload}\\\textbf{1. Đăng ký}\\\vi{model.onnx}\\\vi{+ meta.yaml}};
 \node[box,right=of a](b){\textcolor{accent}{\faCompress}\\\textbf{2. Tạo biến thể}\\\vi{FP16, INT8,}\\\vi{pruning, KD}};
@@ -64,7 +67,7 @@ Một model đi qua năm bước. Mỗi bước là một nút trên trang web \
 \node[box,right=of c](d){\textcolor{accent}{\faServer}\\\textbf{4. Phục vụ}\\\vi{Triton trên}\\\vi{GPU L4}};
 \node[box,right=of d](e){\textcolor{accent}{\faTachometer*}\\\textbf{5. Đo}\\\vi{tốc độ, độ trễ,}\\\vi{Top-1, VRAM}};
 \foreach \x/\y in {a/b,b/c,c/d,d/e}\draw[go](\x)--(\y);
-\node[hot,below=9mm of c,minimum width=96mm](m){\faDatabase\ \ \textbf{MLflow}: mọi version, số đo và file gốc};
+\node[hot,below=9mm of c,minimum width=132mm](m){\faDatabase\ \ \textbf{MLflow}: mọi version, số đo và file gốc};
 \foreach \x in {a,b,e}\draw[go](\x.south)--(\x.south|-m.north);
 \end{tikzpicture}
 \caption{Đường đi của một model. Bước 2 không bắt buộc.}
@@ -84,7 +87,7 @@ Model & Cách làm & Bằng chứng \\\midrule
 \textbf{Distillation} & ResNet-50 (thầy) dạy ResNet-18 (trò), 100 epoch, nhiệt độ 4, trọng số của thầy 0,9 & Thầy đạt 94,38 \%, trò đạt \distTop{} \%\\\bottomrule
 \end{tabularx}
 
-\textbf{Chọn cách calibration cho INT8.} Pipeline thử ba cách và giữ cách tốt nhất trên validation: minmax \calMinmax{} \%, entropy \calEntropy{} \%, \textbf{percentile \calPercentile{} \%}.
+\medskip\textbf{Chọn cách calibration cho INT8.} Pipeline thử ba cách và giữ cách tốt nhất trên validation: minmax \calMinmax{} \%, entropy \calEntropy{} \%, \textbf{percentile \calPercentile{} \%}.
 
 \textbf{Vì sao pruning phải train lại.} Ngay sau khi cắt, model chỉ đúng \pruneValBefore{} \% trên validation, gần như đoán bừa (10 lớp). Sau 60 epoch (khoảng 4 phút trên L4) nó lên lại 94,70 \%.
 
@@ -98,9 +101,9 @@ Model & Cách làm & Bằng chứng \\\midrule
 
 \section{Kết quả}
 \subsection{Tốc độ}
-\begin{figure}[h]\centering
-\begin{tikzpicture}\modelbars{kimages}{width=.5\textwidth,height=52mm,title={Tối đa (nghìn ảnh/s)},nodes near coords={\pgfmathprintnumber[fixed,precision=1,zerofill]{\pgfplotspointmeta}},enlarge x limits={upper,value=0.16}}\end{tikzpicture}\hfill
-\begin{tikzpicture}\modelbars{p95}{width=.5\textwidth,height=52mm,title={Độ trễ p95, 1 luồng, 1 ảnh (ms)},nodes near coords={\pgfmathprintnumber[fixed,precision=2,zerofill]{\pgfplotspointmeta}},enlarge x limits={upper,value=0.16}}\end{tikzpicture}
+\begin{figure}[H]\centering
+\begin{tikzpicture}\modelbars{kimages}{scale only axis,width=.29\textwidth,height=36mm,title={Tối đa (nghìn ảnh/s)},nodes near coords={\pgfmathprintnumber[fixed,precision=1,zerofill]{\pgfplotspointmeta}},enlarge x limits={upper,value=0.16}}\end{tikzpicture}\hfill
+\begin{tikzpicture}\modelbars{p95}{scale only axis,width=.29\textwidth,height=36mm,title={Độ trễ p95, 1 luồng, 1 ảnh (ms)},nodes near coords={\pgfmathprintnumber[fixed,precision=2,zerofill]{\pgfplotspointmeta}},enlarge x limits={upper,value=0.16}}\end{tikzpicture}
 \caption{Trái: càng dài càng tốt. Phải: càng ngắn càng tốt.}
 \end{figure}
 \begin{itemize}
@@ -112,10 +115,10 @@ Model & Cách làm & Bằng chứng \\\midrule
 \end{itemize}
 
 \subsection{Khi nhiều người gọi cùng lúc}
-\begin{figure}[h]\centering
-\begin{tikzpicture}\begin{axis}[conc,name=l,width=.5\textwidth,height=60mm,ymin=0,title={Throughput, 8 ảnh/yêu cầu (nghìn ảnh/s)},legend columns=5,legend to name=lg]
+\begin{figure}[H]\centering
+\begin{tikzpicture}\begin{axis}[conc,name=l,scale only axis,width=.40\textwidth,height=42mm,ymin=0,title={Throughput, 8 ảnh/yêu cầu (nghìn ảnh/s)},legend columns=5,legend to name=lg]
 \fivelines{8}{kimages}\legend{Baseline FP32,FP16,INT8,Pruning,Distillation}\end{axis}
-\begin{axis}[conc,at={(l.outer east)},anchor=outer west,xshift=3mm,width=.5\textwidth,height=60mm,ymin=0,title={Độ trễ p95, 8 ảnh/yêu cầu (ms)}]\fivelines{8}{p95}\end{axis}
+\begin{axis}[conc,at={(l.outer east)},anchor=outer west,xshift=2mm,scale only axis,width=.40\textwidth,height=42mm,ymin=0,title={Độ trễ p95, 8 ảnh/yêu cầu (ms)}]\fivelines{8}{p95}\end{axis}
 \end{tikzpicture}\\[2pt]\ref{lg}
 \caption{Nhiều luồng hơn cho nhiều ảnh hơn mỗi giây, tới khi GPU đầy. Từ đó chỉ có độ trễ tăng.}
 \end{figure}
@@ -140,7 +143,7 @@ Chạy trên máy yếu, cần ít tham số và phép tính & \textbf{Pruning} 
 Tăng độ chính xác của model nhỏ & \textbf{Distillation} & Chỉ đáng làm khi có thầy giỏi hơn hẳn baseline\\\bottomrule
 \end{tabularx}
 
-\textbf{Giới hạn của kết quả này}
+\medskip\textbf{Giới hạn của kết quả này}
 \begin{itemize}
 \item Mỗi model chỉ train một lần (một seed), trên CIFAR-10 ảnh 32$\times$32 và một loại GPU. Đừng suy ra con số cho model hay ảnh lớn hơn.
 \item Baseline chạy FP32 đúng chuẩn (tắt chế độ TF32 tăng tốc của GPU). Vì vậy con số ``nhanh gấp'' là so với FP32 chuẩn.
@@ -150,14 +153,14 @@ Tăng độ chính xác của model nhỏ & \textbf{Distillation} & Chỉ đáng
 
 \clearpage
 % =====================================================================
-\part*{Phần B. Hướng dẫn cho người dùng}\addcontentsline{toc}{part}{Phần B. Hướng dẫn cho người dùng}
+\part*{Phần B. Hướng dẫn cho người dùng}
 \section{Bắt đầu trong 2 phút}
 \begin{enumerate}
 \item Mở \url{https://portal.3-39-32-158.sslip.io}.
 \item Đăng nhập bằng \textbf{tài khoản MLflow} (hỏi Tuấn để có tài khoản).
 \item Kéo tới mục \menu{Thao tác}. Mỗi việc là một thẻ, bấm nút nào cũng có hộp hỏi lại trước khi chạy.
 \end{enumerate}
-\begin{figure}[h]\centering\includegraphics[width=\textwidth]{img/actions.png}
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{img/actions.png}
 \caption{Mục \emph{Thao tác} trên Portal.}\end{figure}
 
 \begin{tabularx}{\textwidth}{@{}P{38mm}LP{26mm}P{22mm}@{}}\toprule
@@ -214,7 +217,7 @@ Distillation & khoảng 2 giờ & train thầy ResNet-50, rồi train trò\\\bot
 \item Theo dõi ở \menu{Luồng triển khai}: Chuẩn bị $\to$ Build engine $\to$ Bật Triton $\to$ Đo $\to$ Tắt GPU. Có thể đóng trình duyệt, việc vẫn chạy.
 \item Xong thì xem bảng \menu{Model versions} và mục \menu{Kết quả}.
 \end{enumerate}
-\begin{figure}[h]\centering\includegraphics[width=\textwidth]{img/versions.png}
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{img/versions.png}
 \caption{Bảng \emph{Model versions}. Dòng ``mốc'' là baseline; các dòng khác so với nó.}\end{figure}
 
 \begin{tabularx}{\textwidth}{@{}P{34mm}L@{}}\toprule
@@ -226,7 +229,7 @@ VRAM & Bộ nhớ GPU lớn nhất trong lúc đo\\
 Smoke & \yes{} nghĩa là Triton trả lời đúng như lúc đo ngoài Triton\\\bottomrule
 \end{tabularx}
 
-\begin{figure}[h]\centering\includegraphics[width=\textwidth]{img/charts.png}
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{img/charts.png}
 \caption{Mục \emph{Kết quả}: mỗi version giữ một màu trên mọi biểu đồ.}\end{figure}
 
 \subsection{Gọi thử model}
@@ -272,9 +275,9 @@ Lỗi khác & & Mở run trong \menu{Lịch sử}, gửi link và log cho Tuấn
 
 \clearpage
 % =====================================================================
-\part*{Phần C. Cài đặt và phát triển}\addcontentsline{toc}{part}{Phần C. Cài đặt và phát triển}
+\part*{Phần C. Cài đặt và phát triển}
 \section{Bên trong có gì}
-\begin{figure}[h]\centering
+\begin{figure}[H]\centering
 \begin{tikzpicture}[node distance=6mm and 10mm]
 \node[hot](p){\faWindowMaximize\ \textbf{Portal}\\\vi{web + CLI}};
 \node[box,right=14mm of p](ga){\faGithub\ \textbf{GitHub Actions}\\\vi{release, benchmark,}\\\vi{compress, serve}};
@@ -419,7 +422,7 @@ GPU L4 (g6.xlarge) & \$0,99/giờ & khi nén, build, đo hoặc bật Triton\\
 Máy gửi tải (c6i.2xlarge) & khoảng \$0,38/giờ & khi đo\\\bottomrule
 \end{tabularx}
 
-Ngân sách đặt ở \$300/tháng, xem ngay trên Portal, mục \menu{Chi phí}. Khi không cần nữa:
+\medskip Ngân sách đặt ở \$300/tháng, xem ngay trên Portal, mục \menu{Chi phí}. Khi không cần nữa:
 \begin{cmd}
 \begin{sh}
 infra/scripts/teardown.sh backup     # sao lưu MLflow trước
@@ -444,7 +447,7 @@ infra/scripts/teardown.sh verify     # kiểm tra không còn gì tính tiền
 \yes & Có report và slides & Tài liệu này và \code{slides.tex}\\\bottomrule
 \end{tabularx}
 
-\textbf{Khác kế hoạch ban đầu:} dùng CIFAR-10 thay CIFAR-100; baseline là ResNet-18 thay vì ResNet-50 (ResNet-50 làm thầy cho distillation); đo trên L4 của AWS thay vì RTX 4090; làm thêm Portal, GitOps và tự bật tắt GPU.
+\medskip\textbf{Khác kế hoạch ban đầu:} dùng CIFAR-10 thay CIFAR-100; baseline là ResNet-18 thay vì ResNet-50 (ResNet-50 làm thầy cho distillation); đo trên L4 của AWS thay vì RTX 4090; làm thêm Portal, GitOps và tự bật tắt GPU.
 
 \section{Truy vết số liệu}
 Mọi số trong tài liệu do \code{docs/report/build\_data.py} đọc từ \code{benchmarks/}. Log gốc của từng lần đo nằm trong MLflow, experiment \code{benchmark}.

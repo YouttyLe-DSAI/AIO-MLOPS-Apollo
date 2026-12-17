@@ -107,7 +107,7 @@ Vừa cắt xong chỉ đúng \textbf{\pruneValBefore{} \%}, gần như đoán b
 \begin{frame}{Độ chính xác: giữ được gần hết}
 \begin{tabularx}{\textwidth}{@{}Lrrl@{}}\toprule Model & Top-1 & So với baseline & Nhận xét\\\midrule
 \dotc{cbase} Baseline & \baseTop{} \% & mốc & \\\dotc{chalf} FP16 & \halfTop{} \% & \halfDelta & giữ nguyên\\\dotc{cint} INT8 & \intTop{} \% & \intDelta & trong sai số\\
-\dotc{cprune} Pruning & \pruneTop{} \% & \pruneDelta & mất thật, chủ yếu ở lớp khó\\\dotc{cdist} Distillation & \distTop{} \% & \distDelta & trong sai số\\\bottomrule\end{tabularx}\\[6pt]
+\dotc{cprune} Pruning & \pruneTop{} \% & \pruneDelta & mất nhiều nhất ở lớp ``cat''\\\dotc{cdist} Distillation & \distTop{} \% & \distDelta & trong sai số\\\bottomrule\end{tabularx}\\[6pt]
 \vi{Sai số của phép đo 10.000 ảnh: khoảng $\pm$0,4 điểm \%.}
 \end{frame}
 
@@ -126,8 +126,9 @@ Nhanh nhất & \dotc{cint} \textbf{INT8}\\Không đổi độ chính xác, làm 
 \divider{B. Cách dùng}{Chỉ cần trình duyệt và một tài khoản}
 
 \begin{frame}{Bắt đầu}
-\begin{columns}[c]\column{.36\textwidth}\stepno{1} Mở Portal\\[8pt]\stepno{2} Đăng nhập bằng tài khoản MLflow\\[8pt]\stepno{3} Chọn một thẻ ở \textbf{Thao tác}\\[12pt]\vi{portal.3-39-32-158.sslip.io}
-\column{.6\textwidth}\includegraphics[width=\textwidth]{img/actions-slide.png}\end{columns}
+\stepno{1} Mở \code{portal.3-39-32-158.sslip.io}\qquad\stepno{2} Đăng nhập bằng tài khoản MLflow\qquad\stepno{3} Chọn một thẻ\\[12pt]
+\includegraphics[width=\textwidth]{img/actions.png}\\[8pt]
+\vi{Bấm nút nào cũng có hộp hỏi lại trước khi chạy.}
 \end{frame}
 
 \begin{frame}{Mỗi việc một nút}
