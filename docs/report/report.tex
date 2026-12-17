@@ -178,7 +178,8 @@ Chuẩn bị hai file:
 \item \code{model.onnx}, tối đa 300 MB. Đầu vào \code{float32}, dạng \code{[-1, 3, 32, 32]}, ảnh đã chuẩn hoá.
 \item \code{meta.yaml}, mô tả model. Mẫu tối thiểu:
 \end{itemize}
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 model_version_id: resnet18-cua-toi-fp32-v1   # tên riêng, chưa ai dùng
 variant: baseline                            # baseline | distilled | pruned | ...
 target_precision: FP32                       # FP32 | FP16 | INT8, phải khớp file ONNX
@@ -188,7 +189,8 @@ output: {name: logits, shape: [-1, 10],        dtype: float32}
 num_classes: 10
 offline_top1_accuracy: 0.9485                # bạn tự đo trên tập test, dạng 0–1
 dataset: {name: CIFAR-10, calibration_source: training subset only}
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 Mở thẻ \menu{Thêm model}, bấm \btn{Chọn file}, chọn hai file, bấm \btn{Đăng ký}.
 \begin{expect}bảng \menu{Model versions} có thêm một dòng mang tên bạn đặt. File sai thì Portal nói rõ thiếu gì và không đăng ký.\end{expect}
 \begin{care}Precision phải có thật trong file: FP16 cần tensor FP16, INT8 cần node QuantizeLinear/DequantizeLinear. Đặt nhãn INT8 cho file FP32 sẽ bị từ chối.\end{care}
@@ -203,7 +205,7 @@ INT8 & khoảng 10 phút & thử 3 cách calibration\\
 Pruning & khoảng 10 phút & cắt kênh, train 60 epoch\\
 Distillation & khoảng 2 giờ & train thầy ResNet-50, rồi train trò\\\bottomrule
 \end{tabularx}
-\begin{expect}run có dấu ✓ xanh trong \menu{Lịch sử}, và có version mới trong bảng. Model nào sau khi build bị lệch Top-1 quá 0,5 điểm \% thì không được đăng ký.\end{expect}
+\begin{expect}run có dấu \yes{} xanh trong \menu{Lịch sử}, và có version mới trong bảng. Model nào sau khi build bị lệch Top-1 quá 0,5 điểm \% thì không được đăng ký.\end{expect}
 \vi{Kiểu đã có rồi thì mờ đi. Muốn làm lại với cấu hình khác, xem mục \ref{sec:change}.}
 
 \subsection{Đo hiệu năng và đọc kết quả}
@@ -221,7 +223,7 @@ Top-1 & Tỉ lệ đoán đúng trên 10.000 ảnh test. Số nhỏ bên dưới
 Ảnh/s tối đa & Cấu hình nhanh nhất trong 12 cấu hình. \code{×7,7} là nhanh gấp 7,7 lần mốc\\
 p95 · c1 & Độ trễ khi một người gọi, mỗi lần một ảnh\\
 VRAM & Bộ nhớ GPU lớn nhất trong lúc đo\\
-Smoke & ✓ nghĩa là Triton trả lời đúng như lúc đo ngoài Triton\\\bottomrule
+Smoke & \yes{} nghĩa là Triton trả lời đúng như lúc đo ngoài Triton\\\bottomrule
 \end{tabularx}
 
 \begin{figure}[h]\centering\includegraphics[width=\textwidth]{img/charts.png}
@@ -230,17 +232,20 @@ Smoke & ✓ nghĩa là Triton trả lời đúng như lúc đo ngoài Triton\\\b
 \subsection{Gọi thử model}
 \label{sec:call}
 Thẻ \menu{Triton} $\to$ \btn{Bật Triton}, chờ trạng thái \emph{Đang phục vụ}. Triton chỉ mở trong cluster, nên máy gọi cần quyền vào cluster (hỏi Tuấn):
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 kubectl -n serving port-forward svc/triton 8000:8000 &
 pip install tritonclient numpy pillow
 python3 docs/report/examples/predict.py anh.png
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 \begin{expect}lệnh in ra tên lớp và độ tin cậy, ví dụ \code{cat 97.3 \%}.\end{expect}
 \begin{care}Xong nhớ bấm \btn{Tắt Triton}. Triton bật là GPU tính tiền, khoảng \$1 mỗi giờ.\end{care}
 
 \section{Làm bằng dòng lệnh}
 Mọi nút trên trang đều có lệnh tương ứng. Chỉ cần Python 3.9 trở lên và tài khoản MLflow, không cần quyền AWS.
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 curl -fsSLO https://portal.3-39-32-158.sslip.io/apollo.py
 python3 apollo.py login            # nhập tài khoản MLflow
 python3 apollo.py status           # Triton, GPU, việc đang chạy, chi phí mỗi giờ
@@ -249,7 +254,8 @@ python3 apollo.py compress int8    # tạo bản INT8
 python3 apollo.py benchmark 4 --watch   # đo version 4, đợi tới khi xong
 python3 apollo.py log              # log của lần chạy gần nhất
 python3 apollo.py on               # bật Triton;  off để tắt
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 Lệnh nào tốn tiền đều hỏi lại. Trong script thì thêm \code{-{}-yes}. Lệnh đọc nào cũng có \code{-{}-json}.
 
 \section{Khi gặp trục trặc}
@@ -296,11 +302,13 @@ Lỗi khác & & Mở run trong \menu{Lịch sử}, gửi link và log cho Tuấn
 \textbf{Cần có:} tài khoản AWS được dùng máy G (tối thiểu 4 vCPU, nên xin 8), AWS CLI $\geq$ 2.32, Terraform $\geq$ 1.10, \code{kubectl}, \code{helm}, \code{gh}. Hai repo: \code{AIO-MLOPS-Apollo} và \code{AIO-MLOPS-Apollo-gitops} (riêng tư).
 
 \subsection*{Bước 1. Kiểm tra tài khoản}
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 git clone https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo && cd AIO-MLOPS-Apollo
 aws login --region ap-northeast-2
 infra/scripts/preflight.sh          # chỉ đọc: quyền, hạn mức GPU, vùng nào có L4
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 \begin{expect}\code{g6.xlarge offered in AZs} có tên vùng, và hạn mức \code{G/VT on-demand} từ 4 trở lên.\end{expect}
 
 \subsection*{Bước 2. Sửa các giá trị của riêng bạn}
@@ -314,7 +322,8 @@ Repo GitOps, thư mục \code{envs/dev} & số tài khoản AWS trong địa ch�
 \vi{\code{foundation} và \code{platform} nằm trong \code{infra/terraform/environments/dev/}.}
 
 \subsection*{Bước 3. Tạo hạ tầng (khoảng 30 phút)}
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 cd infra/terraform
 # nơi lưu state, làm một lần
 terraform -chdir=bootstrap init && terraform -chdir=bootstrap apply
@@ -329,12 +338,14 @@ $(terraform -chdir=$E/foundation output -raw kubeconfig_command)
 # Argo CD, HTTPS, tự bật/tắt máy
 terraform -chdir=$E/platform init -backend-config=../../../backend.hcl
 GITHUB_TOKEN=$(gh auth token) terraform -chdir=$E/platform apply
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 Argo CD tự cài MLflow, Triton, Grafana và Portal từ repo GitOps.
 \begin{expect}\code{kubectl get nodes} có 2 máy \code{system}, và \code{kubectl -n argocd get applications} đều \code{Synced}, \code{Healthy}.\end{expect}
 
 \subsection*{Bước 4. Nối GitHub với cluster}
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 R=YouttyLe-DSAI/AIO-MLOPS-Apollo
 gh variable set AWS_RELEASE_ROLE_ARN -R $R \
   -b "$(terraform -chdir=$E/foundation output -raw github_release_role_arn)"
@@ -342,26 +353,31 @@ gh variable set AWS_RELEASE_ROLE_ARN -R $R \
 ssh-keygen -t ed25519 -N '' -f gitops_key
 gh repo deploy-key add gitops_key.pub -R $R-gitops -t github-actions-release --allow-write
 gh secret set GITOPS_DEPLOY_KEY -R $R < gitops_key && rm gitops_key gitops_key.pub
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 
 \subsection*{Bước 5. Tạo người dùng và token cho Portal}
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 cd ../..
 infra/scripts/mlflow-create-user.sh tuan hoang manh nam     # mật khẩu lưu trong Secret, không in ra
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 Tạo token GitHub loại fine-grained, chỉ chọn repo Apollo, quyền \emph{Actions: Read and write}. Lần đầu lưu vào cluster theo \code{portal/README.md}; từ lần sau dán vào Portal, \menu{Dev} $\to$ \menu{GitHub token}.
 
 \subsection*{Bước 6. Thử cả vòng}
 Đăng ký một model (mục \ref{sec:add}), rồi bấm \btn{Đo}.
-\begin{expect}run xanh, version có số ảnh/s và dấu ✓ ở cột Smoke test, và GPU về 0 máy sau khoảng 10 phút.\end{expect}
+\begin{expect}run xanh, version có số ảnh/s và dấu \yes{} ở cột Smoke test, và GPU về 0 máy sau khoảng 10 phút.\end{expect}
 
 \section{Sửa và thêm tính năng}
 \subsection{Đưa code lên}
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 git fetch origin && git switch -c feat/ten-viec origin/main
 # sửa code, chạy test ở bảng dưới, rồi commit
 git push -u origin HEAD && gh pr create
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 CI xanh và có người duyệt thì merge. Sau khi merge vào \code{main}:
 
 \begin{tabularx}{\textwidth}{@{}P{44mm}LL@{}}\toprule
@@ -374,20 +390,24 @@ Thư mục & Điều gì xảy ra & Thử trên máy bạn\\\midrule
 \end{tabularx}
 
 \subsection{Train lại baseline}
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 python3 -m venv .venv && source .venv/bin/activate      # Python 3.12, GPU NVIDIA có CUDA 12.4
 pip install -r requirements-training.txt
 bash scripts/train.sh --config configs/baseline.yaml    # 100 epoch, 24 phút trên H100
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 
 \subsection{Thử cấu hình nén khác}
 \label{sec:change}
 Sửa \code{configs/compression.yaml}, ví dụ cắt ít kênh hơn:
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 pruned:
   model_version_id: resnet18-pruned-fp32-v2   # bắt buộc đổi id, id cũ sẽ bị bỏ qua
   ratio: 0.3                                  # cũ: 0.5
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 Merge vào \code{main}, rồi chạy \code{python3 apollo.py compress pruned}.
 \vi{Nút trên web mờ khi đã có một bản pruning, nên lần này chạy bằng lệnh.}
 
@@ -400,11 +420,13 @@ Máy gửi tải (c6i.2xlarge) & khoảng \$0,38/giờ & khi đo\\\bottomrule
 \end{tabularx}
 
 Ngân sách đặt ở \$300/tháng, xem ngay trên Portal, mục \menu{Chi phí}. Khi không cần nữa:
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 infra/scripts/teardown.sh backup     # sao lưu MLflow trước
 infra/scripts/teardown.sh destroy    # xoá toàn bộ, phải gõ tên cluster để xác nhận
 infra/scripts/teardown.sh verify     # kiểm tra không còn gì tính tiền
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 \begin{care}\code{destroy} không hoàn tác được. Chỉ chạy sau khi nghiệm thu và đã báo cả nhóm.\end{care}
 
 \clearpage

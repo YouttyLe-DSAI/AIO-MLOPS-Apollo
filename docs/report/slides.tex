@@ -122,7 +122,8 @@ Nhanh nhất & \dotc{cint} \textbf{INT8}\\Không đổi độ chính xác, làm 
 
 \begin{frame}[fragile]{Thêm model: cần hai file}
 \begin{columns}[T]\column{.3\textwidth}\faFile*\ \ \code{model.onnx}\\\vi{tối đa 300 MB}\\[12pt]\faFile*\ \ \code{meta.yaml}\\\vi{mẫu bên cạnh}\\[12pt]\textcolor{warn}{\faExclamationTriangle}\ \small Mỗi model một \code{id} riêng
-\column{.67\textwidth}\begin{cmd}\begin{sh}
+\column{.67\textwidth}\begin{cmd}
+\begin{sh}
 model_version_id: resnet18-cua-toi-fp32-v1
 variant: baseline
 target_precision: FP32      # khớp file ONNX
@@ -133,23 +134,26 @@ output: {name: logits, dtype: float32,
          shape: [-1, 10]}
 num_classes: 10
 offline_top1_accuracy: 0.9485
-\end{sh}\end{cmd}\end{columns}\end{frame}
+\end{sh}
+\end{cmd}\end{columns}\end{frame}
 
 \begin{frame}{Đo xong thì nhìn vào đâu}
 \includegraphics[width=\textwidth]{img/versions.png}\\[6pt]
-\small\textbf{Top-1}: đoán đúng bao nhiêu\quad\textbf{Ảnh/s}: nhanh cỡ nào, gấp mấy lần mốc\quad\textbf{p95}: chờ bao lâu\quad\textbf{Smoke test ✓}: Triton trả lời đúng\end{frame}
+\small\textbf{Top-1}: đoán đúng bao nhiêu\quad\textbf{Ảnh/s}: nhanh cỡ nào, gấp mấy lần mốc\quad\textbf{p95}: chờ bao lâu\quad\textbf{Smoke test \yes{}}: Triton trả lời đúng\end{frame}
 
 \begin{frame}{So sánh bằng biểu đồ}\centering\includegraphics[width=\textwidth,height=.74\textheight,keepaspectratio]{img/charts.png}\end{frame}
 
 \begin{frame}[fragile]{Thích dòng lệnh hơn?}
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 curl -fsSLO https://portal.3-39-32-158.sslip.io/apollo.py
 python3 apollo.py login
 python3 apollo.py versions
 python3 apollo.py compress int8
 python3 apollo.py benchmark 4 --watch
 python3 apollo.py log
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 Chỉ cần Python và tài khoản MLflow, không cần quyền AWS.\end{frame}
 
 \begin{frame}{Khi gặp trục trặc}
@@ -178,7 +182,8 @@ Smoke test đỏ & kiểm tra chuẩn hoá ảnh và Top-1 đã khai\\Sửa mode
 \vi{Lệnh đầy đủ: report, Phần C.}\end{frame}
 
 \begin{frame}[fragile]{Bước 3: lệnh tạo hạ tầng}
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 cd infra/terraform && E=environments/dev
 terraform -chdir=bootstrap init && terraform -chdir=bootstrap apply
 terraform -chdir=bootstrap output -raw backend_hcl > backend.hcl
@@ -189,13 +194,16 @@ terraform -chdir=$E/foundation apply tfplan
 
 terraform -chdir=$E/platform init -backend-config=../../../backend.hcl
 GITHUB_TOKEN=$(gh auth token) terraform -chdir=$E/platform apply
-\end{sh}\end{cmd}\end{frame}
+\end{sh}
+\end{cmd}\end{frame}
 
 \begin{frame}[fragile]{Thêm tính năng: nhánh, PR, merge}
-\begin{cmd}\begin{sh}
+\begin{cmd}
+\begin{sh}
 git fetch origin && git switch -c feat/ten-viec origin/main
 git push -u origin HEAD && gh pr create
-\end{sh}\end{cmd}
+\end{sh}
+\end{cmd}
 \begin{tabularx}{\textwidth}{@{}lL@{}}\toprule Merge thư mục & Thì\\\midrule\code{portal/} & tự deploy sau khoảng 5 phút\\\code{src/compression/} & dùng ngay ở lần Tạo sau\\
 \code{infra/release}, \code{infra/benchmark} & dùng ngay ở lần Release hoặc Đo sau\\\code{infra/terraform/} & \textbf{không} tự chạy, phải plan rồi apply\\\bottomrule\end{tabularx}\end{frame}
 

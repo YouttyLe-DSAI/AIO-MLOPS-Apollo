@@ -30,7 +30,10 @@ jobs:
       - name: Show problems
         if: always()
         working-directory: docs/report
-        run: grep -hE '^!|^l\.[0-9]+|Missing character|Overfull|undefined' report.log slides.log | sort | uniq -c | head -60 || true
+        run: |
+          grep -hE -A4 '^!' report.log slides.log | head -80 || true
+          grep -hE 'Missing character|Reference.*undefined' report.log slides.log | sort | uniq -c || true
+          for f in report slides; do grep -E 'Overfull .hbox \(([6-9]|[0-9]{2,})' $f.log | sort -u | head -20 | sed "s/^/$f: /" || true; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

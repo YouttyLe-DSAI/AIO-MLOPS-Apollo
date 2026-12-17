@@ -55,7 +55,7 @@
     title style={font=\footnotesize\bfseries,text=ink,align=left},
     ymajorgrids,grid style={draw=line,line width=0.4pt},clip=false,
     legend style={draw=none,fill=none,font=\scriptsize,text=ink,/tikz/every even column/.append style={column sep=7pt}},
-    /pgf/number format/use comma,/pgf/number format/1000 sep={.}},
+    /pgf/number format/dec sep={,},/pgf/number format/1000 sep={.}},
   conc/.style={apollo,xmode=log,log basis x=2,xtick={1,2,4,8,16,32},xticklabels={1,2,4,8,16,32},xlabel={Số luồng gọi cùng lúc}}}
 \newcommand{\fivelines}[2]{% #1 batch, #2 column
   \addplot[cbase,line width=1.1pt,mark=*,mark size=1.7pt] table[col sep=comma,x=concurrency,y=#2]{gen/base-b#1.csv};
