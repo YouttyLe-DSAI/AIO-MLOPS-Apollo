@@ -51,7 +51,7 @@ Model & Top-1 & So với baseline & Tối đa (ảnh/s) & Nhanh gấp & p95, 1 �
 \item Muốn dùng nền tảng (thêm model, nén, đo, so sánh): \textbf{Phần B}. Chỉ cần trình duyệt và một tài khoản.
 \item Muốn tự dựng hoặc sửa hệ thống: \textbf{Phần C}.
 \end{itemize}
-\begingroup\setlength{\parskip}{1pt}\small\tableofcontents\endgroup
+\begingroup\setlength{\parskip}{0pt}\linespread{1}\footnotesize\tableofcontents\endgroup
 \clearpage
 
 % =====================================================================
@@ -78,7 +78,7 @@ GPU chỉ bật khi có việc và tự tắt sau khoảng 10 phút rảnh, nên
 \section{Năm model được tạo ra thế nào}
 Cả năm model dùng chung dữ liệu: 45.000 ảnh train, 5.000 ảnh validation, 10.000 ảnh test của CIFAR-10. Tập test chỉ dùng để báo cáo, không dùng để chọn bất cứ thứ gì.
 
-\begin{tabularx}{\textwidth}{@{}P{28mm}LP{55mm}@{}}\toprule
+\begin{tabularx}{\textwidth}{@{}P{26mm}LP{68mm}@{}}\toprule
 Model & Cách làm & Bằng chứng \\\midrule
 \textbf{Baseline FP32} & ResNet-18 train từ đầu, 100 epoch, seed 42 & Top-1 \baseTop{} \%; 11,17 triệu tham số\\
 \textbf{FP16} & Đổi trọng số và phép tính sang số 16 bit, không train lại & File ONNX \halfOnnx{} MiB, bằng nửa baseline (42,6 MiB)\\

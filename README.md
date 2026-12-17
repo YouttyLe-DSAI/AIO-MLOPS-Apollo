@@ -80,23 +80,23 @@ AIO-MLOPS-Apollo/
 
 Mỗi thư mục có `README.md` ngắn mô tả phải đặt gì vào đó.
 
-## Trạng thái (cập nhật 15/12/2026)
+## Trạng thái (cập nhật 17/12/2026)
 
-Nền tảng đã chạy trọn một vòng (MLflow → TensorRT → Triton trên L4 → benchmark → MLflow → Portal) với **baseline thật** (Model version v2). Các variant FP16, INT8, KD, pruning chưa có. Đối chiếu đầy đủ với Project Handbook và cách tự kiểm tra từng phần: [`docs/handoff-checklist.md`](docs/handoff-checklist.md).
+Đủ 5 nhóm model đã đăng ký, phục vụ qua Triton và benchmark trên L4. Bản **INT8 nhanh gấp 7,7 lần baseline**, Top-1 đổi −0,06 điểm %. Kết quả đầy đủ và hướng dẫn từ đầu đến cuối (người dùng, cài đặt, dev): [`docs/report/`](docs/report/README.md). Đối chiếu với Project Handbook: [`docs/handoff-checklist.md`](docs/handoff-checklist.md).
 
 | Thành phần | Trạng thái | Phụ trách |
 | --- | --- | --- |
-| Dataset split + baseline ResNet-18 (**94.85%** top-1), ONNX đã kiểm tra | 🟡 Đã đăng ký MLflow (`resnet18-cifar10` v2, 23/11) và benchmark trên L4: Smoke test 94.85% khớp offline. Code train chưa vào repo | Hoàng |
-| TensorRT FP16, PTQ INT8, distillation, structured pruning | ⏳ Chưa có Model version trên MLflow | Mạnh |
+| Dataset split + baseline ResNet-18 (**94.85%** top-1), ONNX đã kiểm tra | ✅ MLflow `resnet18-cifar10` v2, code ở `src/baseline/` | Hoàng |
+| TensorRT FP16, PTQ INT8, structured pruning, distillation | ✅ v3–v6, code ở `src/compression/` | Mạnh |
 | Hạ tầng AWS: EKS, GPU L4, ECR, S3, budget (Terraform) | ✅ Đang chạy ([`infra/terraform`](infra/terraform/README.md)) | Tuấn |
 | MLflow, GitOps + Argo CD, HTTPS có đăng nhập | ✅ Đang chạy | Tuấn |
 | GPU và node benchmark tự bật từ 0, tự tắt khi rảnh (Cluster Autoscaler) | ✅ | Tuấn |
-| Release: GitHub Actions → build TensorRT Engine trên L4 → Triton qua GitOps | ✅ Chạy trọn vòng với placeholder | Tuấn |
-| Benchmark: Smoke test + Perf Analyzer, batch × concurrency 12 điểm, kết quả lên MLflow | ✅ Chạy đủ 12/12 điểm với placeholder (21/11) và baseline v2 (23/11: tối đa 7.908 ảnh/s, p95 1,61 ms ở c1/b1) | Tuấn, Nam |
+| Release: GitHub Actions → build TensorRT Engine trên L4 → Triton qua GitOps | ✅ Chạy trọn vòng với cả 5 model | Tuấn |
+| Benchmark: Smoke test + Perf Analyzer, batch × concurrency 12 điểm, kết quả lên MLflow | ✅ Đủ 12/12 điểm cho v2–v6, file gốc ở [`benchmarks/`](benchmarks/README.md) | Tuấn, Nam |
 | Observability: DCGM, Alloy, Mimir, Loki, Grafana | ✅ Đang chạy | Tuấn |
 | Model Portal (chọn version, bấm Release / Benchmark, so sánh kết quả) | ✅ [portal.3-39-32-158.sslip.io](https://portal.3-39-32-158.sslip.io) | Tuấn |
 | Repo serving (validate Model version, Smoke test, benchmark matrix) | ✅ Ở repo riêng [aio-mlops-serving](https://github.com/dauvannam1804/aio-mlops-serving), chưa ghép vào `src/serving/` | Nam |
-| Report (DEL-05), slide (DEL-06) | ⏳ Chờ số liệu từ các Model version thật | Cả nhóm |
+| Report (DEL-05), slide (DEL-06) | ✅ Có bản đầu đủ nội dung ở [`docs/report/`](docs/report/README.md), cần nhóm góp ý | Cả nhóm |
 
 Tiến độ chi tiết theo task: Google Sheet `AIO-MLOPS2026` của nhóm.
 
