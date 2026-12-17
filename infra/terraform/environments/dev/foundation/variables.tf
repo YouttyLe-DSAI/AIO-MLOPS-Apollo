@@ -116,6 +116,15 @@ variable "gpu_runner_service_account" {
   }
 }
 
+variable "portal_service_account" {
+  description = "Namespace/service account of the Model Portal (reads the AWS bill for its cost panel)."
+  type        = object({ namespace = string, name = string })
+  default = {
+    namespace = "portal"
+    name      = "portal"
+  }
+}
+
 # ---------------- Registry & storage ----------------
 
 variable "ecr_repositories" {

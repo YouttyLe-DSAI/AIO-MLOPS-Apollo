@@ -119,6 +119,8 @@ sequenceDiagram
 
 Kết quả dùng layout `results/` của repo serving, nên `serving report` tổng hợp được bảng và biểu đồ cho report (DEL-04, DEL-05).
 
+Mọi thao tác ở mục 1–3 đều làm được từ terminal bằng `portal/apollo.py`, chỉ cần tài khoản MLflow: xem [`portal/README.md`](../portal/README.md#dùng-từ-terminal-cli).
+
 ## 4. Các workflow khác
 
 | Workflow | Khi nào chạy | Làm gì |
@@ -127,6 +129,7 @@ Kết quả dùng layout `results/` của repo serving, nên `serving report` t�
 | `portal.yml` | Push lên `main` có thay đổi trong `portal/` | Chạy test, build `model-portal:<sha>` lên ECR, ghi tag vào GitOps. Argo CD tự rollout |
 | `release.yml` | Bấm tay hoặc từ Portal | Mục 2 |
 | `benchmark.yml` | Bấm tay hoặc từ Portal | Mục 3 |
+| `serve.yml` | Bấm tay hoặc từ Portal | Bật / tắt Triton: đổi `replicas` trong GitOps, không build lại. Xếp hàng chung với release và benchmark |
 
 ## 5. Thay đổi hạ tầng (Tuấn)
 
