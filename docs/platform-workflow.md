@@ -9,7 +9,7 @@ Từ model đã train trên máy local đến Triton trên EKS, có benchmark v�
 ```mermaid
 flowchart LR
   subgraph LOCAL["Máy local (RTX 4090)"]
-    T["Train / KD / Pruning / PTQ<br/>(Hoàng, Mạnh)"] --> MV["Thư mục Model version<br/>model.onnx + meta.yaml<br/>(+ calibration.cache cho INT8)"]
+    T["Train / KD / Pruning / PTQ<br/>(Hoàng, Mạnh)"] --> MV["Thư mục Model version<br/>model.onnx + meta.yaml<br/>(INT8: ONNX có node Q/DQ)"]
     MV --> VAL["serving validate<br/>(repo serving của Nam)"]
   end
 
@@ -58,7 +58,7 @@ uv run --with "mlflow-skinny==3.16.0" --with pyyaml python scripts/register_mode
 # -> registered resnet18-cifar10 version N
 ```
 
-Mỗi target precision là một Model version riêng (ADR-0001). INT8 cần thêm `calibration.cache`, build từ ảnh **train**.
+Mỗi target precision là một Model version riêng (ADR-0001). Độ chính xác nằm trong file ONNX: FP16 là tensor FP16, INT8 là node Q/DQ với thang đo từ ảnh **train**.
 
 ## 2. Release: model → Triton (`release.yml`)
 

@@ -1,0 +1,12 @@
+# src/compression: same torch / onnx / onnxruntime / numpy as requirements-training.txt, plus pruning and FP16 conversion.
+torch==2.5.1
+torchvision==0.20.1
+onnx==1.17.0
+onnxruntime==1.20.1
+onnxconverter-common==1.16.0
+torch-pruning==1.6.1
+mlflow-skinny==3.16.0
+PyYAML==6.0.2
+numpy==2.1.3
+Pillow==11.1.0
+pytest==8.3.5

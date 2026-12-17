@@ -1,4 +1,4 @@
-"""Register a Model version folder (model.onnx + meta.yaml [+ calibration.cache]) in MLflow.
+"""Register a Model version folder (model.onnx + meta.yaml + any evidence files) in MLflow.
 
 The folder follows the serving contract of aio-mlops-serving (docs/model-version-contract.md);
 each target precision is its own Model version (ADR-0001). The script:

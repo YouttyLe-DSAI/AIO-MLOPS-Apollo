@@ -44,13 +44,10 @@ def trtexec_command(meta: dict, onnx: Path, plan: Path) -> list[str]:
         f"--optShapes={shape_arg(inp['name'], dims, OPT_BATCH)}",
         f"--maxShapes={shape_arg(inp['name'], dims, MAX_BATCH)}",  # = max_batch_size in config.pbtxt
     ]
-    precision = meta["target_precision"]
-    if precision == "FP32":
+    # TensorRT 11 builds the precision written in the ONNX (FP16 tensors, Q/DQ nodes); --fp16, --int8 and
+    # --calib no longer exist. fetch_model.py has checked that the ONNX matches target_precision.
+    if meta["target_precision"] == "FP32":
         cmd.append("--noTF32")  # the baseline was trained and evaluated in strict FP32
-    elif precision == "FP16":
-        cmd.append("--fp16")
-    elif precision == "INT8":
-        cmd += ["--int8", "--fp16", f"--calib={onnx.parent / 'calibration.cache'}"]
     return cmd
 
 

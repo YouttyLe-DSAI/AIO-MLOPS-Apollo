@@ -30,7 +30,7 @@ scripts/register_model_version.py        GitHub Actions: release (workflow_dispa
 
 ## Lưu ý
 
-- **Mỗi target precision là một Model version riêng** (FP32, FP16, INT8). INT8 cần thêm `calibration.cache`, build từ ảnh **train**, đặt cạnh `model.onnx`.
+- **Mỗi target precision là một Model version riêng** (FP32, FP16, INT8). TensorRT 11 build đúng độ chính xác ghi trong ONNX (không còn `--fp16`, `--int8`, `--calib`): FP16 cần ONNX có tensor FP16, INT8 cần ONNX có node Q/DQ với thang đo tính từ ảnh **train**. `fetch_model.py` từ chối nếu `target_precision` không khớp file ONNX. Cách tạo: `src/compression/precision.py`.
 - Tag trên ECR không ghi đè được. Release lại cùng `model_version_id` thì Job bỏ qua bước build và chỉ deploy lại.
 - Triton giữ một GPU L4 (~$0.99/giờ) khi `replicas: 1`. Không benchmark thì đặt `replicas: 0` trong `envs/dev/triton/values.yaml` của GitOps repo; Cluster Autoscaler sẽ tắt node sau khoảng 10 phút.
 - Chạy tay không qua GitHub (cần quyền vào cluster): `infra/release/run_release.sh resnet18-cifar10 2`.
