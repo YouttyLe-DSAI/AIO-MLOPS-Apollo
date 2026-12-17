@@ -48,11 +48,13 @@ from urllib.parse import quote, urlencode, urlsplit
 import httpx
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import billing
+import dev
+import publish
 from logos import LOGOS
 
 MLFLOW_URL = os.environ.get("MLFLOW_URL", "http://mlflow.mlflow.svc.cluster.local")
@@ -68,8 +70,11 @@ TRITON_NAMESPACE = os.environ.get("TRITON_NAMESPACE", "serving")
 TRITON_DEPLOYMENT = os.environ.get("TRITON_DEPLOYMENT", "triton")
 GPU_NODE_MAX = int(os.environ.get("GPU_NODE_MAX", "2"))  # node group gpu-l4 (Terraform var.gpu_node_max)
 PORTAL_OPERATORS = frozenset(u.strip() for u in os.environ.get("PORTAL_OPERATORS", "").split(",") if u.strip())
+PORTAL_ADMINS = frozenset(u.strip() for u in os.environ.get("PORTAL_ADMINS", "").split(",") if u.strip())  # may replace the GitHub token
+GIT_SHA = os.environ.get("GIT_SHA", "")  # the commit this image was built from
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
-WORKFLOWS = {"release": "release.yml", "benchmark": "benchmark.yml", "serve": "serve.yml"}
+WORKFLOWS = {"release": "release.yml", "benchmark": "benchmark.yml", "serve": "serve.yml",
+             "compress": "compress.yml"}
 WF_LABEL = {"release": "Release", "benchmark": "Benchmark"}
 ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "requested", "pending"}
 CONCURRENCY = (1, 2, 4, 8, 16, 32)  # benchmark matrix (infra/benchmark/benchmark.yaml)
@@ -388,7 +393,12 @@ def _history(per: dict[str, dict]) -> dict:
 
 # ------------------------------------------------------------------ data sources: GitHub Actions
 
+_new_token: dict[str, object] = {"value": None, "until": 0.0}  # a token just replaced, until the mounted file follows
+
+
 def github_token() -> str | None:
+    if _new_token["value"] and _new_token["until"] > time.time():
+        return _new_token["value"]
     try:
         token = GITHUB_TOKEN_FILE.read_text().strip()
     except OSError:
@@ -417,8 +427,11 @@ def recent_runs(workflow: str) -> tuple[list[dict], str | None]:
     try:
         r = httpx.get(f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/{WORKFLOWS[workflow]}/runs",
                       params={"per_page": 5}, headers=github_headers(), timeout=TIMEOUT)
+        dev.remember_expiry(getattr(r, "headers", None))
         if r.status_code == 200:
             runs = r.json().get("workflow_runs", [])
+        elif r.status_code == 404 and workflow == "compress":
+            runs = []  # compress.yml is not on main yet
         else:
             error = github_error(r.status_code)
     except (httpx.HTTPError, ValueError) as e:
@@ -461,6 +474,10 @@ def run_steps(run_id: int, finished: bool = False, attempt: int = 1) -> list[dic
 HISTORY_N = 8  # runs in the history table
 SERVE_RE = re.compile(r"^serve (?P<action>on|off)(?: \((?P<by>[^)]*)\))?$")
 SERVE_TITLE = {"on": "Bật Triton", "off": "Tắt Triton"}
+COMPRESS_RE = re.compile(r"^compress (?P<action>all|fp16|int8|pruned|distilled)(?: \((?P<by>[^)]*)\))?$")
+# What compress.yml builds from the baseline: name and time on the L4 (estimates until the first real runs)
+COMPRESS = {"fp16": ("FP16", "khoảng 10 phút"), "int8": ("INT8", "khoảng 15 phút"), "pruned": ("Pruning", "khoảng 30 phút"),
+            "distilled": ("Distillation", "2–3 giờ, gồm train teacher ResNet-50"), "all": ("Tất cả", "khoảng 3 giờ")}
 TITLE_RE = re.compile(r"^(?P<wf>release|benchmark) (?P<model>\S+) v(?P<ver>\d+)(?: \((?P<by>[^)]*)\))?$")
 
 
@@ -468,11 +485,13 @@ def describe(workflow: str, r: dict) -> dict:
     """A GitHub run in the portal's terms; run-name is '<workflow> <model> v<N> (<requested_by>)'."""
     title = r.get("display_title") or r.get("name") or workflow
     m = TITLE_RE.match(title)
-    sv = SERVE_RE.match(title) if workflow == "serve" else None
+    sv = SERVE_RE.match(title) if workflow == "serve" else COMPRESS_RE.match(title) if workflow == "compress" else None
+    if sv:
+        title = SERVE_TITLE[sv["action"]] if workflow == "serve" else f'Tạo {COMPRESS[sv["action"]][0]}'
     actor = (r.get("triggering_actor") or r.get("actor") or {}).get("login", "")
     attempt = r.get("run_attempt")
     return {"id": r.get("id"), "attempt": attempt if isinstance(attempt, int) and attempt > 0 else 1,
-            "workflow": m["wf"] if m else workflow, "title": SERVE_TITLE[sv["action"]] if sv else title,
+            "workflow": m["wf"] if m else workflow, "title": title,
             "action": sv["action"] if sv else None, "model": m["model"] if m else None,
             "version": int(m["ver"]) if m else None, "by": (m or sv)["by"] if (m or sv) and (m or sv)["by"] else actor,
             "url": r.get("html_url", ""), "status": r.get("status", ""), "conclusion": r.get("conclusion") or "",
@@ -508,7 +527,7 @@ LOG_LINES = 5000
 
 def run_log(d: dict) -> tuple[list[str], str, str | None]:
     """(lines, source, error) of one run. GitHub hands out a log only when the job is finished; until then the
-    output of the Jobs in namespace `release` comes from Loki (runs go one at a time, so they are this run's)."""
+    output of the Jobs in namespace `release` comes from Loki (release and benchmark go one at a time, compress too)."""
     if d["status"] in ACTIVE_STATUSES:
         return (*live_log(d), None) if d["workflow"] != "serve" and d["status"] == "in_progress" else ([], "github", None)
     key = (d["id"], d["attempt"])
@@ -540,6 +559,7 @@ def run_log(d: dict) -> tuple[list[str], str, str | None]:
 
 
 def live_log(d: dict) -> tuple[list[str], str]:
+    # A compress Job may run next to a release or a benchmark, so each run only reads its own containers.
     # GitHub's run_started_at counts the time in the queue, when the Jobs still belong to the run before: use the first step
     begun = [t for st in d.get("steps") or [] if (t := parse_time(st.get("started_at")))]
     if not begun:
@@ -547,7 +567,7 @@ def live_log(d: dict) -> tuple[list[str], str]:
     start = min(begun)
     try:
         r = httpx.get(f"{LOKI_URL}/loki/api/v1/query_range", timeout=httpx.Timeout(6.0, connect=2.0),
-                      params={"query": '{namespace="release"}', "start": str(int(start.timestamp()) * 10**9), "limit": 500,
+                      params={"query": '{namespace="release", container%s"compress"}' % ("=" if d["workflow"] == "compress" else "!="), "start": str(int(start.timestamp()) * 10**9), "limit": 500,
                               "direction": "backward"})
         streams = r.json().get("data", {}).get("result", []) if r.status_code == 200 else []
     except (httpx.HTTPError, ValueError) as e:
@@ -733,10 +753,15 @@ ICONS = {
     "calendar": '<rect x="4" y="5.5" width="16" height="14" rx="1.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
     "wallet": '<path d="M4 7.5A1.5 1.5 0 0 1 5.5 6H18v3"/><rect x="4" y="9" width="16.5" height="10" rx="1.5"/><path d="M16.5 14h.01"/>',
     "terminal": '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="m7 9.5 3 2.5-3 2.5M12.5 15H17"/>',
+    "upload": '<path d="M12 15.5V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/>',
+    "key": '<circle cx="8" cy="15.5" r="4"/><path d="m11 12.5 8.5-8.5M16 7.5l3 3M13.5 10l2 2"/>',
+    "copy": '<rect x="8.5" y="8.5" width="11" height="11" rx="1.5"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
+    "branch": '<circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="8" r="2"/><path d="M6.5 7.5v9M17.5 10c0 4-5 4-9.5 6.5"/>',
+    "code": '<path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5"/>',
     "server": ('<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/>'
                '<path d="M8 7.5h.01M8 16.5h.01"/>'),
 }
-WF_ICON = {"release": "rocket", "benchmark": "gauge", "serve": "power"}
+WF_ICON = {"release": "rocket", "benchmark": "gauge", "serve": "power", "compress": "layers"}
 
 
 def icon(name: str, label: str = "") -> str:
@@ -872,6 +897,7 @@ MAIN_STEPS = (
     ("Pin the Serving image tag", "Gắn vào Triton", "Ghi tag vào GitOps, Argo CD deploy Triton", 3),
     ("Serve it", "Bật Triton", "Ghi tag + replicas 1 vào GitOps, Argo CD bật Triton trên GPU L4", 3),
     ("Benchmark (", "Đo hiệu năng", "Smoke test + Perf Analyzer (12 cấu hình × 3 lần đo), ghi vào MLflow", 4),
+    ("Build and register the variants", "Tạo và đăng ký", "Tạo model trên GPU L4, đo Top-1, đăng ký vào MLflow", 1),
     ("Set Triton replicas", "Ghi vào GitOps", "Đổi replicas trong GitOps, Argo CD bật / tắt Triton", 3),
     ("Free the GPU", "Tắt GPU", "replicas 0: Cluster Autoscaler trả node L4", 4),
 )
@@ -919,6 +945,9 @@ def checklist(steps: list[dict]) -> list[tuple[str, str, int, str]]:
 def current_stage(active: list[dict]) -> int:
     stages = []
     for d in active:
+        if d.get("workflow") == "compress":  # a new version is being made: nothing is released
+            stages.append(1)
+            continue
         items = checklist(d.get("steps", []))
         now = [stage for _, s, stage, _ in items if s in ("now", "bad")]
         stages.append(max(now) if now else (items[-1][2] if items else 2))
@@ -979,7 +1008,10 @@ def plan_counts(versions: list[dict]) -> tuple[int, int]:
     return sum(any(benchmarked(mv) for mv in h) for h in hits), sum(bool(h) for h in hits)
 
 
-def plan_progress(versions: list[dict], model: str) -> str:
+PLAN_COMPRESS = {"TensorRT FP16": "fp16", "PTQ INT8": "int8", "Distillation": "distilled", "Pruning": "pruned"}
+
+
+def plan_progress(versions: list[dict], model: str, ctx: dict) -> str:
     tiles, n_bench, n_reg = [], 0, 0
     for name, mark, desc, match in PLAN:
         hits = [mv for mv in versions if match(variant_of(mv["tags"]), precision_of(mv["tags"]))]
@@ -998,9 +1030,13 @@ def plan_progress(versions: list[dict], model: str) -> str:
             nums = f'<a href="#mv-{ref["version"]}">v{ref["version"]}</a> · {pct(t.get("offline_top1_accuracy"))} · {tp}'
         else:
             nums = "–"
+        act = ""
+        if state == "todo" and name in PLAN_COMPRESS and model == REGISTERED_MODEL and any(
+                variant_of(mv["tags"]) == "baseline" and precision_of(mv["tags"]) == "FP32" for mv in versions):
+            act = workspace.compress_form(PLAN_COMPRESS[name], ctx, "Tạo")
         tiles.append(f'<li class="plan {state}" title="{esc(desc)} · {TILE_STATE[state]}"><div class="pt-top">{logo(mark, False)}'
                      f'<span class="pt-st" role="img" aria-label="{TILE_STATE[state]}">{badge}</span></div><b>{name}</b>'
-                     f'<div class="pt-n">{nums}</div></li>')
+                     f'<div class="pt-n">{nums}</div>{act}</li>')
     total = len(PLAN)
     aside = f'<code>{esc(model)}</code> · <b>{n_bench}/{total}</b> đã benchmark · <b>{n_reg}/{total}</b> đã đăng ký'
     return (f'<section>{heading("Tiến độ theo kế hoạch", aside, "plan")}'
@@ -1034,6 +1070,8 @@ def conditions(versions: list[dict]) -> list[dict]:
     calib = sum((mv["tags"].get("dataset.calibration_source") or "").strip().lower().startswith("train") for mv in int8)
     pruned = [mv for mv in real if variant_of(mv["tags"]).startswith("prun")]
     none = "chưa có version nào được benchmark"
+    smaller = [(a, b) for mv in pruned if (a := num(mv["tags"].get("compression.params"))) and (b := num(mv["tags"].get("compression.baseline_params")))
+               and a < b and (num(mv["tags"].get("compression.macs")) or math.inf) < (num(mv["tags"].get("compression.baseline_macs")) or 0)]
     return [
         {"id": "variants", "name": "Đủ các nhóm variant", "state": "ok" if not missing else "part" if len(missing) < total else "no",
          "detail": f"{total - len(missing)}/{total}" + (f" · thiếu {', '.join(missing)}" if missing else "")},
@@ -1043,8 +1081,9 @@ def conditions(versions: list[dict]) -> list[dict]:
          "detail": f"{full}/{n} version đo đủ ma trận" if n else none},
         {"id": "calibration", "name": "Calibration không lấy từ test", "state": "no" if not int8 else "ok" if calib == len(int8) else "manual",
          "detail": f"{calib}/{len(int8)} version INT8 ghi nguồn từ ảnh train" if int8 else "chưa có version INT8"},
-        {"id": "pruning", "name": "Pruning có kiến trúc nhỏ hơn", "state": "manual" if pruned else "no",
-         "detail": "cần bảng params / FLOPs trước và sau" if pruned else "chưa có version pruning"},
+        {"id": "pruning", "name": "Pruning có kiến trúc nhỏ hơn", "state": "no" if not pruned else "ok" if len(smaller) == len(pruned) else "manual",
+         "detail": "chưa có version pruning" if not pruned else "cần bảng params / FLOPs trước và sau" if len(smaller) < len(pruned)
+         else " · ".join(f"{b / 1e6:.1f} → {a / 1e6:.1f} triệu tham số (−{100 * (1 - a / b):.0f} %)" for a, b in smaller)},
         {"id": "trace", "name": "Số liệu truy vết được", "state": share(trace),
          "detail": f"{trace}/{n} version có MLflow run và dữ liệu thô" if n else none},
         {"id": "rerun", "name": "Người khác chạy lại được", "state": "manual", "detail": "cần biên bản chạy lại theo README"},
@@ -1197,8 +1236,8 @@ def power_button(serving: dict, can_trigger: bool, why_not: str, active: list[di
             f'<button class="btn"{" disabled" if why else ""} title="{esc(tip)}">{icon("power")}<span>{"Bật" if on else "Tắt"} Triton</span></button></form>')
 
 
-def flow_panel(active: list[dict], stage: int, model: str, multi: bool = False, aside: str = "") -> str:
-    return (f'<section>{heading("Luồng triển khai", aside, "flow")}<div class="panel">{pipeline(stage)}'
+def flow_panel(active: list[dict], stage: int, model: str, multi: bool = False) -> str:
+    return (f'<section>{heading("Luồng triển khai", "", "flow")}<div class="panel">{pipeline(stage)}'
             f'{"".join(job_block(d, multi, model) for d in active)}</div></section>')
 
 
@@ -2000,7 +2039,7 @@ def timeline(runs: list[dict], gh_error: str | None, multi: bool = False, select
 RUN_COST_TIP = ("Ước tính theo giá on-demand AWS Seoul: node GPU L4 từ lúc bắt đầu build / bật Triton tới lúc xong, "
                 "node load gen trong bước đo, mỗi node thêm 10 phút chờ tắt. Không tính lúc xếp hàng, thời gian giữ GPU sau "
                 "Benchmark, và phí truyền dữ liệu giữa hai AZ")
-GPU_STEPS = ("Build TensorRT Engine", "Release the Model version", "Serve it")  # the L4 node is needed from the first
+GPU_STEPS = ("Build TensorRT Engine", "Release the Model version", "Serve it", "Build and register the variants")  # the L4 node is needed from the first
 
 
 def run_estimate(d: dict) -> float | None:
@@ -2320,11 +2359,51 @@ a.btn{color:var(--fg)}
 .logbox{margin:0;padding:14px 16px;max-height:70vh;overflow:auto;font:12px/1.55 MONO;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
 .logbox .err{color:var(--bad)}
 .aside a .i-ext{width:13px;height:13px;margin-left:3px}
-.msw.cli summary .ic{transform:none!important;width:16px;height:16px}
-.clibox{position:absolute;z-index:20;top:calc(100% + 6px);right:0;width:max-content;max-width:calc(100vw - 32px);padding:12px 14px;font-size:12px;
-color:var(--muted);background:var(--surface);border:1px solid var(--line-2);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,.16)}
-.clibox pre{margin:0 0 8px;padding:10px 12px;background:var(--surface-2);color:var(--fg);font:12px/1.7 MONO;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
 .btn:focus-visible,.cd:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* what can be done here, one card per step */
+.tabs{position:sticky;top:0;z-index:15;background:var(--surface);border-bottom:1px solid var(--line)}
+.tabs .wrap{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
+.tabs a{display:flex;align-items:center;gap:6px;height:40px;padding:0 12px;color:var(--muted);font-size:13px;white-space:nowrap;border-bottom:2px solid transparent}
+.tabs a:hover{color:var(--fg);text-decoration:none;border-bottom-color:var(--line-2)}.tabs .ic{width:16px;height:16px}
+.tabs a:last-child{margin-left:auto}
+h2[id],tr[id],section[id],.devp[id]{scroll-margin-top:52px}
+.dos{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
+.do{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:14px;min-width:0;display:flex;flex-direction:column}
+.do-h{display:flex;align-items:center;gap:8px;font-size:14px}.do-h .ic{width:20px;height:20px;color:var(--accent)}.do-h b{font-weight:600}
+.do>p{margin:4px 0 12px;font-size:12px;color:var(--muted);flex:1}
+.do form{display:flex;flex-wrap:wrap;gap:6px;margin:0}.do select{flex:1 1 100%;min-width:0}.do form .btn{flex:1;justify-content:center}
+select,input[type=password],.up input{font:inherit;font-size:13px;height:30px;padding:0 8px;border:1px solid var(--line-2);border-radius:4px;background:var(--surface);color:var(--fg);min-width:0}
+select:disabled{opacity:.5}select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.btn .i-layers,.btn .i-upload,.btn .i-key{color:var(--accent)}.btn.sm{height:26px;padding:0 9px;font-size:12px}.btn.sm .ic,.btn.sm .lg{width:14px;height:14px}
+.btn.dis{opacity:.45;pointer-events:none}.do .pw .btn,.do .up>summary{width:100%;justify-content:center}.do .pw{display:block}
+.up>summary{list-style:none}.up>summary::-webkit-details-marker{display:none}
+.do .up form{flex-flow:column nowrap;gap:8px;margin-top:10px}.do .up form .btn{flex:none;width:100%}.dos:has(details[open]){align-items:start}.up label{display:grid;gap:3px;font-size:12px;color:var(--muted)}
+.up input{width:100%}.up input[type=file]{padding:3px;height:auto;font-size:12px}.up form .btn{justify-content:center}
+.up progress{width:100%;height:6px;accent-color:var(--accent)}.up-msg{margin:0;font-size:12px;color:var(--muted)}.up-msg:empty{display:none}.up-msg.bad{color:var(--bad)}
+.plan form{margin:8px 0 0}
+.flash.warn{border-left-color:var(--warn-bg)}.flash.warn .ic{color:var(--warn)}
+
+/* developers */
+.zone{margin-top:44px;padding-top:22px;border-top:2px solid var(--line-2)}
+.zone-h{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}.zone-h>.ic{width:22px;height:22px;color:var(--muted)}
+.zone-h h2{font-size:18px}.zone-l{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.devg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.devp{padding-bottom:10px;min-width:0}.devp h3{display:flex;align-items:center;gap:8px;margin:0;padding:11px 16px;font-size:14px;font-weight:600;border-bottom:1px solid var(--line)}
+.devp h3 .pill,.devp h3 small{margin-left:auto;font-weight:400;color:var(--muted)}.devp h3 .pill.ok{color:var(--ok)}.devp h3 .pill.warn{color:var(--warn)}.devp h3 .pill.bad{color:var(--bad)}
+.devp h4{margin:12px 16px 4px;font-size:12px;font-weight:500;color:var(--muted)}.devp .pad{margin:0;padding:10px 16px 2px;font-size:12.5px}
+.push{list-style:none;margin:0;padding:10px 16px 0;counter-reset:n;display:grid;gap:10px;font-size:13px}
+.push>li{counter-increment:n;display:grid;grid-template-columns:22px 110px minmax(0,1fr);gap:8px;align-items:center}
+.push>li::before{content:counter(n);width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font:600 11px MONO;background:var(--surface-2);border:1px solid var(--line-2)}
+.push b{font-weight:500}.push .btn{justify-self:start}.push li>small{grid-column:3}.push form{display:flex;gap:6px;margin:0}.push form input{flex:1}.push form .btn{height:30px}
+.cmd{display:flex;align-items:center;gap:4px;min-width:0}.cmd code{flex:1;min-width:0;padding:4px 8px;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
+.copy{flex:none;width:28px;height:28px;display:grid;place-items:center;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--muted);cursor:pointer}
+.copy:hover{color:var(--fg);border-color:var(--line-2)}.copy .ic{width:14px;height:14px}.copy.ok{color:var(--ok)}
+.cmds{display:grid;gap:6px;padding:12px 16px 0}.apis{margin:0;padding:2px 16px 0;display:flex;flex-wrap:wrap;gap:6px}
+.after,.acts{list-style:none;margin:0;padding:0 16px;font-size:12.5px}.after li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:10px;padding:5px 0;align-items:center}
+.after code{background:none;border:0;padding:0;overflow-wrap:anywhere}.after span{color:var(--muted)}
+.acts li{display:grid;grid-template-columns:20px minmax(0,1fr);column-gap:8px;padding:7px 0;align-items:center}.acts li+li{border-top:1px solid var(--line)}
+.acts li.muted{display:block}.acts a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);font-size:13px}.acts small{grid-column:2;color:var(--muted);font-size:11.5px}.acts .mono{font-size:11.5px}
 
 /* running job */
 .job{padding:14px 20px;border-top:1px solid var(--line)}
@@ -2381,6 +2460,7 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
   .charts .wide:nth-last-child(4) .only-narrow :is(.yl,.xl,.al){font-size:15px}.charts .wide:nth-last-child(4) .only-narrow .pl{font-size:17px}
 }
 @media (max-width:1000px){
+  .devg{grid-template-columns:1fr}
   .links a span{display:none}
   .hw,.cost{grid-template-columns:1fr}
   .cost.solo .now{display:block}.cost.solo .rate{border-top:1px solid var(--line)}.cost.solo .rate li:first-child{border-left:0}.meters{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -2434,12 +2514,13 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
   .plan{display:grid;grid-template-columns:20px minmax(0,1fr) auto;column-gap:10px;align-items:center;border:0;border-radius:0;padding:9px 14px}
   .plan+.plan{border-top:1px solid var(--line)}.plan.todo{border-style:solid;background:none}
   .pt-top{display:contents}.plan .pt-top .lg{grid-row:1/3}.pt-st{grid-column:3;grid-row:1/3}
-  .plan b{grid-column:2}.pt-n{grid-column:2;white-space:nowrap}
+  .plan b{grid-column:2}.pt-n{grid-column:2;white-space:nowrap}.plan form{grid-column:2;margin:6px 0 2px}
+  .dos{grid-template-columns:1fr}.do form{flex-wrap:nowrap}.do form .btn{flex:none}.do select{flex:1}.do .pw .btn{flex:1}.do select,.push form input,.up input:not([type=file]){height:44px;font-size:16px}.btn.sm{height:36px}.push form .btn{height:44px}
+  .copy{width:40px;height:40px}.push>li{grid-template-columns:22px minmax(0,1fr)}.push>li>:nth-child(n+2){grid-column:2}.zone-l{margin-left:0}.tabs a{height:44px}
   .flow{padding:16px 4px 12px}.nm{width:40px;height:40px}.nm .lg,.nm .ic{width:20px;height:20px}
   .node::after{top:20px;left:calc(50% + 26px);right:calc(-50% + 26px)}.nl{font-size:11px}
   .job{padding:12px 14px}.checklist{flex-direction:column;gap:6px}
   .charts{grid-template-columns:1fr}
-  .clibox{right:auto;left:0}
   .conds{grid-template-columns:1fr}.conds li:nth-child(2){border-top:1px solid var(--line)}.conds li:nth-child(even){border-left:0}
   .only-wide{display:none!important}.only-narrow{display:block!important}
   .tw table:not(.versions):not(.models){min-width:480px}
@@ -2451,7 +2532,7 @@ footer .src-list{display:inline-flex;align-items:center;gap:8px}
   .chart .only-narrow .pl{font-size:21px}.ln{stroke-width:2.25}
   .btn,.keep{height:44px}.keep{width:44px}
   .vnum{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
-  .msw:not(.cli) summary{min-height:44px}.lbtn{height:36px}.msw li a{min-height:44px}
+  .msw summary{min-height:44px}.lbtn{height:36px}.msw li a{min-height:44px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 """.replace("MONO", MONO).replace("SANS", SANS)
@@ -2468,12 +2549,43 @@ if(btn)btn.addEventListener("click",function(){
 });
 document.querySelectorAll("form[data-confirm]").forEach(function(f){
   f.addEventListener("submit",function(e){
-    var q=f.dataset.confirm,keep=f.id&&document.querySelector('input[form="'+f.id+'"]');
+    var sel=f.querySelector("select"),q=f.dataset.confirm;
+    if(sel)q=q.replace("{v}",sel.options[sel.selectedIndex].text.replace(" ✓",""));
+    var keep=f.id&&document.querySelector('input[form="'+f.id+'"]');
     if(keep)q+="\\n"+(keep.checked?f.dataset.keepOn:f.dataset.keepOff);
     if(!window.confirm(q)){e.preventDefault();return}
     var b=f.querySelector("button");
     if(b){b.classList.add("sending");var s=b.querySelector("span");if(s)s.textContent="Đang gửi…"}
   });
+});
+document.querySelectorAll(".copy").forEach(function(b){
+  b.addEventListener("click",function(){
+    navigator.clipboard.writeText(b.dataset.copy).then(function(){b.classList.add("ok");setTimeout(function(){b.classList.remove("ok")},1200)});
+  });
+});
+var up=document.getElementById("upload");
+if(up)up.addEventListener("submit",async function(e){
+  e.preventDefault();
+  var msg=up.querySelector(".up-msg"),bar=up.querySelector("progress"),b=up.querySelector("button"),file=up.onnx.files[0],size=4*1024*1024;
+  function say(t,bad){msg.textContent=t;msg.classList.toggle("bad",!!bad)}
+  async function send(url,body){
+    var r=await fetch(url,{method:"POST",body:body,credentials:"same-origin"}),d=await r.json().catch(function(){return{}});
+    if(!r.ok)throw new Error(d.error||d.detail||"HTTP "+r.status);
+    return d;
+  }
+  if(file.size>+up.dataset.max){say("File quá lớn (tối đa 300 MB)",true);return}
+  b.disabled=true;b.classList.add("sending");bar.hidden=false;say("Đang tải lên…");
+  try{
+    var id=Array.from(crypto.getRandomValues(new Uint8Array(16)),function(x){return x.toString(16).padStart(2,"0")}).join("");
+    for(var at=0;at<file.size;at+=size){
+      await send("actions/upload?id="+id+"&offset="+at,file.slice(at,at+size));
+      bar.value=Math.min(100,100*(at+size)/file.size);
+    }
+    say("Đang đăng ký vào MLflow…");
+    var form=new FormData();form.append("id",id);form.append("model",up.model.value);form.append("meta",await up.meta.files[0].text());
+    var d=await send("actions/register",form);
+    location.href=d.go;
+  }catch(err){say(err.message||"Lỗi mạng, thử lại",true);b.disabled=false;b.classList.remove("sending");bar.hidden=true;bar.value=0}
 });
 var lb=document.querySelector(".logbox");
 if(lb)lb.scrollTop=lb.scrollHeight;
@@ -2491,7 +2603,7 @@ if(every>0&&cd){
   });
   setInterval(function(){
     if(paused)return;
-    if(document.querySelector(".keep input:checked,.btn.sending")){left=every;label.textContent="chờ";return}
+    if(document.querySelector(".keep input:checked,.btn.sending,.up[open]")||/^(SELECT|INPUT)$/.test((document.activeElement||{}).tagName)){left=every;label.textContent="chờ";return}
     left-=1;label.textContent=left+" s";
     if(left<=0)location.reload();
   },1000);
@@ -2559,10 +2671,14 @@ def stack(card: dict | None) -> str:
     return '<div class="stack">' + "".join(f'<span title="{esc(tip)}">{m}{esc(label)}</span>' for m, label, tip in items) + "</div>"
 
 
-OK_TEXT = {"release": "Đã gửi Release", "benchmark": "Đã gửi Benchmark", "on": "Đã gửi yêu cầu bật Triton",
+OK_TEXT = {"compress": "Đã gửi yêu cầu tạo biến thể", "token": "Đã đổi GitHub token", "registered": "Đã đăng ký", "release": "Đã gửi Release", "benchmark": "Đã gửi Benchmark", "on": "Đã gửi yêu cầu bật Triton",
            "off": "Đã gửi yêu cầu tắt Triton"}
 ERR_TEXT = {"token": "Chỉ xem: Portal chưa có GitHub token", "denied": "Tài khoản này chỉ được xem",
             "mlflow": "Không đọc được MLflow, thử lại sau", "dup": "Tác vụ này đang chạy hoặc đang chờ rồi",
+            "admin": "Chỉ quản trị viên được đổi token", "token_format": "Cần fine-grained token (bắt đầu bằng github_pat_)",
+            "token_401": "GitHub không nhận token này", "token_403": "Token thiếu quyền Actions: Read and write",
+            "token_404": "Token không thấy repo này",
+            "token_store": "Token dùng được nhưng Portal chưa có quyền lưu (cần merge PR GitOps)",
             "github": "GitHub từ chối yêu cầu", "github_read": "Không đọc được GitHub, thử lại sau", "network": "Không gọi được GitHub, thử lại sau",
             "dataset": "Benchmark hiện chỉ đo được model CIFAR-10 (3×32×32, 10 lớp)",
             "clash": "model_version_id của version này trùng với model khác: đăng ký lại với ID khác"}
@@ -2572,7 +2688,7 @@ def flash_html(flash: dict, can_trigger: bool, why_not: str, model: str = "") ->
     out, ver = "", (f" {esc(model)}" if model else "") + (f' v{flash["v"]}' if flash["v"] else "")
     if flash["ok"]:
         out += (f'<div class="flash ok" role="status">{icon("check")}<b>{OK_TEXT[flash["ok"]]}{ver}</b>'
-                f'<a href="#flow">Xem tiến độ</a></div>')
+                + ("" if flash["ok"] in ("token", "registered") else '<a href="#flow">Xem tiến độ</a>') + "</div>")
     if flash["err"]:
         detail = f' title="HTTP {flash["s"]}"' if flash["s"] else ""
         out += f'<div class="flash bad" role="alert"{detail}>{icon("x")}<b>{ERR_TEXT[flash["err"]]}</b></div>'
@@ -2604,13 +2720,6 @@ def page_top(title: str, user: str, body_attr: str = "", home: str = "") -> str:
 
 
 PORTAL_URL = os.environ.get("PORTAL_URL", "https://portal.3-39-32-158.sslip.io")
-
-
-def cli_menu() -> str:
-    """How to drive the portal from a terminal: the three commands to copy."""
-    return (f'<details class="msw cli"><summary class="lbtn" title="Dùng Portal từ terminal">{icon("terminal")}CLI</summary>'
-            f'<div class="clibox"><pre>curl -fsSLO {esc(PORTAL_URL)}/apollo.py\npython3 apollo.py login\npython3 apollo.py --help</pre>'
-            f'<a href="apollo.py" download>Tải apollo.py</a> · đăng nhập bằng tài khoản MLflow</div></details>')
 
 
 def countdown_button(refresh: int) -> str:
@@ -2672,7 +2781,8 @@ def render(user: str, data: dict, flash: dict) -> str:
     ctx = {"busy": busy, "can_trigger": can_trigger, "why_not": why_not, "queue": bool(active),
            "triton": triton_state(serving, data["pods"]), "serving_mv": serving_version(every, serving, runs),
            "base": baseline_ref(versions), "last": last_finished(runs), "model": model, "multi": multi,
-           "owners": owners_of(every), "dataset": card["dataset"] if card else ""}
+           "owners": owners_of(every), "dataset": card["dataset"] if card else "",
+           "compressing": any(d["workflow"] == "compress" for d in active)}
 
     countdown = countdown_button(refresh)
     refresh_attr = f' data-refresh="{refresh}"' if refresh else ""
@@ -2681,20 +2791,22 @@ def render(user: str, data: dict, flash: dict) -> str:
     rate = billing.hourly(data["nodes"], data["volumes"])
     body = (summary(serving, data["pods"], every, active, runs, data["gh_error"], pending,
                     cost_cell(data["bill"], rate, today), multi, model)
-            + flow_panel(active, current_stage(active), model, multi, power_button(serving, can_trigger, why_not, active))
+            + f'<section>{heading("Thao tác", "", "do")}{workspace.action_cards(versions, ctx, power_button(serving, can_trigger, why_not, active))}</section>'
+            + flow_panel(active, current_stage(active), model, multi)
+            + ("" if registry_error else plan_progress(versions, model, ctx) + (models_section(models, model, ctx) if multi else ""))
+            + versions_table(versions, ctx, registry_error)
+            + ("" if registry_error else charts(versions, data["metrics"]) + conditions_section(versions))
+            + f'<section>{heading("Lịch sử chạy", "giờ Việt Nam (UTC+7)", "history-h")}<div class="panel tw"><table class="history" aria-labelledby="history-h">'
+              f'<thead><tr><th>{vh("Kết quả")}</th><th>Tác vụ</th><th>Người chạy</th><th>Lúc</th><th class="n">Thời lượng</th>'
+              f'<th class="n" title="{esc(RUN_COST_TIP)}">Chi phí</th></tr></thead>'
+              f'<tbody>{timeline(runs, data["gh_error"], multi, model, {m["name"] for m in models})}</tbody></table></div></section>'
             + hardware_section(data["gpu"], data["nodes"], poll=not refresh)
             + cost_section(data["bill"], data["nodes"], data["volumes"], data["gpu"], today)
-            + ("" if registry_error else models_section(models, model, ctx) + plan_progress(versions, model)
-               + conditions_section(versions))
-            + versions_table(versions, ctx, registry_error)
-            + ("" if registry_error else charts(versions, data["metrics"])))
-    return page_top(model, user, refresh_attr) + f"""<main class="wrap">
+            + workspace.dev_zone(user, data["dev"]))
+    return page_top(model, user, refresh_attr) + workspace.tabs() + f"""<main class="wrap">
 <div class="page-head"><div>{model_switcher(models, model)}{stack(card)}</div>
-<div class="head-r">{countdown}{cli_menu()}<a class="lbtn" href="{esc(mlflow_model_url(model))}">{logo("mlflow", False)}MLflow{icon("ext")}</a></div></div>
-{flash_html(flash, can_trigger, why_not, model if multi or registry_error or model != REGISTERED_MODEL else "")}{body}
-<section>{heading("Lịch sử chạy", "giờ Việt Nam (UTC+7)", "history-h")}<div class="panel tw"><table class="history" aria-labelledby="history-h">
-<thead><tr><th>{vh("Kết quả")}</th><th>Tác vụ</th><th>Người chạy</th><th>Lúc</th><th class="n">Thời lượng</th><th class="n" title="{esc(RUN_COST_TIP)}">Chi phí</th></tr></thead>
-<tbody>{timeline(runs, data["gh_error"], multi, model, {m["name"] for m in models})}</tbody></table></div></section>
+<div class="head-r">{countdown}<a class="lbtn" href="{esc(mlflow_model_url(model))}">{logo("mlflow", False)}MLflow{icon("ext")}</a></div></div>
+{flash_html(flash, can_trigger, why_not, model if multi or registry_error or model != REGISTERED_MODEL else "")}{workspace.token_flash(can_trigger)}{body}
 <footer><span>Apollo · AIO MLOps 2026</span><span class="src-list" title="Dữ liệu đọc trực tiếp mỗi lần tải trang">Dữ liệu từ {logo("mlflow")}{logo("github")}{logo("kubernetes")}{logo("grafana")}{icon("cloud", "AWS Billing")}</span></footer>
 </main><script>{PAGE_JS}</script></body></html>"""
 
@@ -2725,7 +2837,8 @@ def load(creds: HTTPBasicCredentials, wanted: str = "") -> dict:
     jobs = {"models": _pool.submit(registry, creds), "serving": _pool.submit(serving_now),
             "pods": _pool.submit(triton_pods), "runs": _pool.submit(collect_runs),
             "gpu": _pool.submit(gpu_status), "nodes": _pool.submit(cluster_nodes),
-            "volumes": _pool.submit(cluster_volumes), "bill": _pool.submit(billing.bill)}
+            "volumes": _pool.submit(cluster_volumes), "bill": _pool.submit(billing.bill),
+            "dev": _pool.submit(dev.activity, GITHUB_REPO, github_headers())}
     registry_error = None
     try:
         models = jobs["models"].result()
@@ -2754,6 +2867,7 @@ def load(creds: HTTPBasicCredentials, wanted: str = "") -> dict:
             "runs": runs, "gh_error": gh_error, "gpu": get("gpu", {"gpus": [], "history": None, "error": "Không đọc được Mimir"}),
             "nodes": get("nodes", None), "volumes": get("volumes", None),
             "bill": get("bill", {"connected": True, "budget": None, "days": None, "error": "Lỗi đọc chi phí"}),
+            "dev": get("dev", {"pulls": [], "commits": [], "error": "Không đọc được GitHub"}),
             "metrics": {v: f.result() for v, f in metrics_jobs.items()}}
 
 
@@ -2761,8 +2875,9 @@ def load(creds: HTTPBasicCredentials, wanted: str = "") -> dict:
 def index(ok: str = "", e: str = "", v: str = "", s: str = "", t: str = "", m: str = "",
           creds: HTTPBasicCredentials = Depends(current_user)) -> str:
     sent = _int(t)
-    pending = ok in OK_TEXT and sent is not None and 0 <= time.time() - sent <= PENDING_S
-    flash = {"ok": ok if pending else "",  # an old or hand-made link shows no "sent" notice
+    fresh = ok in OK_TEXT and sent is not None and 0 <= time.time() - sent <= PENDING_S
+    pending = fresh and ok not in ("token", "registered")  # those are done already: nothing to wait for
+    flash = {"ok": ok if fresh else "",  # an old or hand-made link shows no "sent" notice
              "err": e if e in ERR_TEXT else "", "v": _int(v), "s": _int(s), "pending": pending}
     return render(creds.username, load(creds, m[:200]), flash)
 
@@ -2789,6 +2904,13 @@ def request_run(workflow: str, creds: HTTPBasicCredentials, model: str = "", ver
             raise Refused("dup")
         dispatch("serve", {"action": extra["action"], "requested_by": by})
         log.info("dispatch serve %s by %s", extra["action"], creds.username)
+        return
+    if workflow == "compress":
+        runs, _ = collect_runs()
+        if any(d["workflow"] == "compress" and d["status"] in ACTIVE_STATUSES for d in runs):  # GitHub keeps only one waiting
+            raise Refused("dup")
+        dispatch("compress", {"variant": extra["variant"], "requested_by": by})
+        log.info("dispatch compress %s by %s", extra["variant"], creds.username)
         return
     if not MODEL_RE.match(model):  # it goes into an MLflow filter and the workflow refuses anything else
         raise HTTPException(404, "Tên model không hợp lệ")
@@ -2873,6 +2995,81 @@ def serve(action: str = Form(...), creds: HTTPBasicCredentials = Depends(current
     return RedirectResponse("../?" + urlencode({"ok": action, "t": int(time.time())}), status_code=303)
 
 
-import api  # noqa: E402 - it reads this module's functions, so it comes last
+@app.post("/actions/compress", dependencies=[Depends(same_origin)])
+def compress(variant: str = Form(...), creds: HTTPBasicCredentials = Depends(current_user)) -> RedirectResponse:
+    if variant not in COMPRESS:
+        raise HTTPException(400, "Biến thể không hợp lệ")
+    try:
+        request_run("compress", creds, extra={"variant": variant})
+    except Refused as r:
+        return RedirectResponse("../?" + urlencode({"e": r.code, **({"s": r.status} if r.status else {})}), status_code=303)
+    return RedirectResponse("../?" + urlencode({"ok": "compress", "t": int(time.time())}), status_code=303)
+
+
+@app.post("/actions/token", dependencies=[Depends(same_origin)])
+def replace_token(token: str = Form(..., max_length=400), creds: HTTPBasicCredentials = Depends(current_user)) -> RedirectResponse:
+    """Replace the GitHub token after trying it. It is never logged, shown or sent anywhere but GitHub and the Secret."""
+    def back(**q) -> RedirectResponse:
+        return RedirectResponse("../?" + urlencode(q) + "#token", status_code=303)
+    if creds.username not in PORTAL_ADMINS:
+        return back(e="admin")
+    token = token.strip()
+    if problem := dev.try_token(token, GITHUB_REPO, WORKFLOWS["serve"]):
+        return back(e=problem)
+    if not dev.store_token(token, SA_DIR):
+        return back(e="token_store")
+    _new_token.update(value=token, until=time.time() + 180)  # the mounted file follows within about a minute
+    _runs_cache.clear()
+    log.info("GitHub token replaced by %s", creds.username)
+    return back(ok="token", t=int(time.time()))
+
+
+@app.post("/actions/upload", dependencies=[Depends(same_origin)])
+async def upload(request: Request, id: str, offset: int, creds: HTTPBasicCredentials = Depends(current_user)) -> JSONResponse:
+    """One piece of model.onnx (see publish.py)."""
+    if not may_trigger(creds.username):
+        return JSONResponse({"error": ERR_TEXT["denied"]}, status_code=403)
+    data = bytearray()
+    async for part in request.stream():
+        data += part
+        if len(data) > publish.CHUNK_MAX:
+            return JSONResponse({"error": "Mảnh quá lớn"}, status_code=413)
+    try:
+        return JSONResponse({"size": publish.add_chunk(creds.username, id, offset, bytes(data))})
+    except publish.Invalid as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/actions/register", dependencies=[Depends(same_origin)])
+def register(id: str = Form(...), model: str = Form(...), meta: str = Form(...),
+             creds: HTTPBasicCredentials = Depends(current_user)) -> JSONResponse:
+    if not may_trigger(creds.username):
+        return JSONResponse({"error": ERR_TEXT["denied"]}, status_code=403)
+    path = None
+    try:
+        if not MODEL_RE.match(model):
+            raise publish.Invalid("Tên model chỉ được có chữ, số, . _ -")
+        path = publish.upload_path(creds.username, id)
+        parsed = publish.check_meta(meta)
+        publish.check_model(path, parsed)
+        mvid = str(parsed["model_version_id"])
+        if owner := next((mv for m in registry(creds) for mv in m["versions"] if mvid_of(mv) == mvid), None):
+            raise publish.Invalid(f"model_version_id {mvid} đã có ở {owner['model']} v{owner['version']}: đặt ID khác")
+        version = publish.register(MLFLOW_URL, creds, model, path, meta, parsed)
+    except publish.Invalid as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except (httpx.HTTPError, ValueError, KeyError) as e:
+        log.warning("register %s: %s", model, e)
+        return JSONResponse({"error": "MLflow không nhận, thử lại sau"}, status_code=502)
+    finally:
+        if path is not None:
+            path.unlink(missing_ok=True)
+    log.info("registered %s v%s by %s", model, version, creds.username)
+    return JSONResponse({"model": model, "version": version,
+                         "go": "?" + urlencode({"m": model, "ok": "registered", "v": version, "t": int(time.time())}) + f"#mv-{version}"})
+
+
+import api  # noqa: E402 - both read this module's functions, so they come last
+import workspace  # noqa: E402
 
 app.include_router(api.router)

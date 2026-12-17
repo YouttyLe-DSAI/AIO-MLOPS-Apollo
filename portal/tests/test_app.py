@@ -88,6 +88,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(portal.httpx, "post", fake_post)
     monkeypatch.setattr(portal, "serving_now", lambda: {"tag": "resnet18-placeholder-fp32-v1", "image": "x", "replicas": 1, "ready": 1})
     monkeypatch.setattr(portal, "triton_pods", lambda: [])
+    monkeypatch.setattr(portal.dev, "activity", lambda repo, headers: {"pulls": [], "commits": [], "error": None})
     monkeypatch.setattr(portal, "cluster_nodes", lambda: state.get("nodes", NODES))
     monkeypatch.setattr(portal, "gpu_status", lambda: state.get("gpu", GPU_OFF))
     monkeypatch.setattr(portal, "cluster_volumes", lambda: state.get("volumes", 30.0))
@@ -341,7 +342,7 @@ def test_hardware_panel_live_gpu(client):
     client.state["nodes"] = NODES + [{"name": "ip-10-0-2-2", "role": "gpu", "type": "g6.xlarge", "capacity": "ON_DEMAND",
                                       "zone": "ap-northeast-2b", "ready": True, "created": "2026-11-20T15:18:00Z"}]
     body = client.get("/", headers=AUTH).text
-    hw = body[body.index('id="hw-body"'):body.index('id="versions"')]
+    hw = body[body.index('id="hw-body"'):body.index('id="cost"')]
     assert "1 GPU đang chạy" in hw and "82<small>%</small>" in hw and "63<small>/ 72 W</small>" in hw
     assert "3.6<small>/ 24.2 GB</small>" in hw and "g6.xlarge · on-demand · ap-northeast-2b" in hw
     assert "driver 580.178.04" in hw and "9 lần bật" in hw and 'data-live="1"' in body
@@ -406,7 +407,7 @@ def test_cost_section_from_the_aws_bill(client):
     today = datetime.now(UTC).date()
     client.state["bill"] = bill_for(today)
     body = client.get("/", headers=AUTH).text
-    cost = body[body.index('id="cost"'):body.index('id="plan"') if 'id="plan"' in body else None]
+    cost = body[body.index('id="cost"'):body.index('id="dev"')]
     assert f"Chi phí tháng {today.month}" in body and "$42.10" in body and "/ $300" in body  # summary strip
     assert "Trong ngân sách" in cost and "$96.50" in cost and "$257.90" in cost  # spent, forecast, left
     assert cost.count('class="bar"') == 60  # 30 days, wide and narrow chart
@@ -482,7 +483,7 @@ def test_queued_or_failed_before_the_gpu_costs_nothing(client):
                               "started_at": "2026-11-20T03:40:05Z", "completed_at": "2026-11-20T03:40:30Z"},
                              {"name": "Build TensorRT Engine and Serving image", "status": "completed",
                               "conclusion": "skipped", "started_at": None, "completed_at": None}]
-    history = client.get("/", headers=AUTH).text.split('class="history"')[1]
+    history = client.get("/", headers=AUTH).text.split('class="history"')[1].split("</table>")[0]
     assert "≈ $" not in history
 
 

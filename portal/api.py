@@ -171,6 +171,13 @@ def benchmark(model: str = Body(portal.REGISTERED_MODEL), version: int = Body(..
     return send("benchmark", creds, model=model, version=version, extra={"keep_serving": "true" if keep_serving else "false"})
 
 
+@router.post("/api/compress", dependencies=[Depends(api_client)])
+def compress(variant: str = Body(..., embed=True), creds: HTTPBasicCredentials = Depends(portal.current_user)) -> JSONResponse:
+    if variant not in portal.COMPRESS:
+        raise HTTPException(400, f"Chỉ có {', '.join(portal.COMPRESS)}")
+    return send("compress", creds, extra={"variant": variant})
+
+
 @router.post("/api/serve", dependencies=[Depends(api_client)])
 def serve(action: str = Body(..., embed=True), creds: HTTPBasicCredentials = Depends(portal.current_user)) -> JSONResponse:
     if action not in portal.SERVE_TITLE:

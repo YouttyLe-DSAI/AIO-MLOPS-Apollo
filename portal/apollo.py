@@ -332,6 +332,12 @@ def cmd_power(a) -> None:
     send(a, "/api/serve", {"action": a.cmd}, q, lambda r: r["workflow"] == "serve" and r["action"] == a.cmd)
 
 
+def cmd_compress(a) -> None:
+    send(a, "/api/compress", {"variant": a.variant},
+         f"Tạo {a.variant} từ baseline và đăng ký vào MLflow? Chạy trên GPU L4, khoảng $1/giờ (distilled và all mất vài giờ).",
+         lambda r: r["workflow"] == "compress" and r["action"] == a.variant)
+
+
 def cmd_register(a) -> None:
     """Runs scripts/register_model_version.py of the Apollo repo with this login (it needs mlflow, so uv provides it)."""
     if not (a.folder / "meta.yaml").is_file():
@@ -397,6 +403,8 @@ def parser() -> argparse.ArgumentParser:
     p = add("benchmark", "Đo trên GPU L4", model=True, action=True)
     p.add_argument("version", type=int)
     p.add_argument("--keep", action="store_true", help="giữ GPU chạy sau khi đo")
+    add("compress", "Tạo biến thể từ baseline trên GPU L4", action=True).add_argument(
+        "variant", choices=["fp16", "int8", "pruned", "distilled", "all"])
     add("on", "Bật Triton với version đang gắn", action=True)
     add("off", "Tắt Triton, trả GPU", action=True)
     return ap
@@ -419,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
 
 COMMANDS = {"login": cmd_login, "logout": cmd_logout, "status": cmd_status, "models": cmd_models, "versions": cmd_versions,
             "check": cmd_check, "cost": cmd_cost, "runs": cmd_runs, "log": cmd_log, "watch": cmd_watch, "register": cmd_register,
-            "release": cmd_release, "benchmark": cmd_benchmark, "on": cmd_power, "off": cmd_power}
+            "compress": cmd_compress, "release": cmd_release, "benchmark": cmd_benchmark, "on": cmd_power, "off": cmd_power}
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -2,11 +2,17 @@
 
 https://portal.3-39-32-158.sslip.io. Đăng nhập bằng **tài khoản MLflow** của bạn.
 
-Trang gồm (từ trên xuống). Trang dùng icon và logo, ít chữ. Rê chuột lên một mục để xem giải thích đầy đủ.
+Phần trên dành cho **người dùng**: mọi thao tác với model đều làm ngay trên trang. Phần dưới cùng, **Dành cho dev**, nói cách đẩy code lên và cho thấy PR, CI. Thanh tab dẫn tới từng mục.
+
+Trang dùng icon và logo, ít chữ. Rê chuột lên một mục để xem giải thích đầy đủ. Từ trên xuống:
 
 - **Đầu trang**: tên model đang xem và các thành phần, mỗi thành phần có logo: kiến trúc (tag `source.arch`, ví dụ ResNet-18), dataset (tag `dataset.name`), ONNX, TensorRT · Triton, GPU L4, EKS, Seoul. Có từ 2 model trở lên thì bấm vào tên model để đổi model. Thanh trên cùng có link MLflow, Grafana, Argo CD, GitHub Actions; màn hẹp chỉ còn logo.
 - **Dải tóm tắt**: Triton (*Đang phục vụ* / *Đang khởi động* kèm lý do, ví dụ "chờ node GPU L4" / *Lỗi khởi động* / *Đang tắt*), Model version gắn với Triton, Top-1 offline và throughput của nó, tác vụ đang chạy hoặc lần chạy gần nhất, chi phí tháng này / ngân sách (hoặc ước tính theo giờ khi chưa nối hoá đơn AWS).
-- **Luồng triển khai**: 5 bước Đăng ký (MLflow) → Release → Deploy (Argo CD) → Benchmark → Theo dõi (Grafana). Bấm vào một bước để tới mục tương ứng trên trang. Nút **Bật / Tắt Triton** ở góc phải: bật Triton với version đang gắn (GPU L4 khoảng $1/giờ tới khi tắt), hoặc tắt để trả GPU.
+- **Thao tác**: mỗi việc một thẻ.
+  - **Thêm model**: chọn `model.onnx` (tối đa 300 MB) và `meta.yaml`, Portal kiểm tra rồi đăng ký vào MLflow bằng tài khoản của bạn. File sai thì báo rõ thiếu gì. Precision phải khớp với file ONNX: FP16 cần tensor FP16, INT8 cần node QuantizeLinear / DequantizeLinear.
+  - **Tạo biến thể**: tạo FP16, INT8, pruning hoặc distillation từ baseline trên GPU L4, đo Top-1 rồi đăng ký (`compress.yml`, xem `src/compression/README.md`). Mỗi lần một tác vụ.
+  - **Đưa lên Triton** (Release), **Đo hiệu năng** (Benchmark), **Bật / Tắt Triton**: như các nút ở bảng Model versions.
+- **Luồng triển khai**: 5 bước Đăng ký (MLflow) → Release → Deploy (Argo CD) → Benchmark → Theo dõi (Grafana). Bấm vào một bước để tới mục tương ứng trên trang.
   - Khi có tác vụ: bước đã xong có dấu ✓, bước đang chạy có viền xanh. Bên dưới là checklist ngắn: Chuẩn bị → Build engine → Bật Triton → Đo hiệu năng → Tắt GPU. Bước lỗi có dấu ✗.
   - Trang tự cập nhật mỗi 10 giây mà không nhảy về đầu trang. Nút đếm ngược ở góc phải đầu trang: bấm để tạm dừng / chạy tiếp.
 - **Phần cứng**: số đo GPU từ DCGM (qua Mimir, 15 giây một mẫu).
@@ -22,11 +28,11 @@ Trang gồm (từ trên xuống). Trang dùng icon và logo, ít chữ. Rê chu�
   - Chưa nối hoá đơn AWS (chưa có Pod Identity cho Portal) thì chỉ hiện phần ước tính, kèm nhãn 🔒 *Chưa nối hoá đơn AWS*.
   - Lần đọc AWS gần nhất bị lỗi thì Portal giữ số của lần đọc trước và gắn dấu ⚠ *Số liệu cũ*. Sang tháng mới, số Budgets của tháng trước không được hiện thành tháng này: Portal dùng tổng Cost Explorer của tháng mới cho tới khi Budgets có số.
 - **Models**: mọi registered model trong MLflow, mỗi model một dòng: kiến trúc và dataset, số version, tiến độ 5 nhóm variant (5 chấm), Top-1 tốt nhất, ảnh/s tối đa, lần cập nhật. Model Triton đang gắn có nhãn trạng thái, model có tác vụ đang chạy có nhãn *Đang chạy*. Bấm tên model để xem các mục bên dưới cho model đó (link `?m=<tên>`, gửi cho người khác được). Mặc định là model Triton đang gắn.
-  - Thêm model: đăng ký version đầu tiên bằng `scripts/register_model_version.py --name <tên-model>` (cùng hợp đồng `meta.yaml`). Tên model chỉ gồm chữ, số, `.`, `_`, `-` (workflow chỉ nhận như vậy).
+  - Model mới: dùng thẻ Thêm model với tên mới, hoặc `scripts/register_model_version.py --name <tên-model>` (cùng hợp đồng `meta.yaml`). Tên model chỉ gồm chữ, số, `.`, `_`, `-` (workflow chỉ nhận như vậy).
   - `model_version_id` phải khác nhau giữa mọi model, vì nó cũng là tag image trên ECR (`resnet18-triton` dùng chung).
   - Triton chỉ phục vụ một model version tại một thời điểm. Benchmark hiện đo trên CIFAR-10 (input 3×32×32), nên model khác dataset cần sửa `infra/benchmark/` trước.
 - **Tiến độ theo kế hoạch** (của model đang xem): 5 ô cho 5 nhóm variant Charter §3 yêu cầu: baseline FP32, TensorRT FP16, PTQ INT8, distillation, pruning.
-  - Ký hiệu: ✓ xanh là đã benchmark, chấm vàng là đã đăng ký, ô viền đứt là chưa có.
+  - Ký hiệu: ✓ xanh là đã benchmark, chấm vàng là đã đăng ký, ô viền đứt là chưa có, kèm nút **Tạo** nếu Portal tự tạo được.
   - Trạng thái dựa vào tag `variant` và `target_precision` của các version. Version thiếu tag `variant` thì lấy từ `model_version_id` (ví dụ `resnet18-ptq-int8-int8-v1` → `ptq-int8`).
 - **Điều kiện nghiệm thu** (của model đang xem): 8 tiêu chí ở Charter §9, chấm từ dữ liệu trên MLflow registry.
   - ✓ đạt, ⚠ đạt một phần, ✗ chưa đạt. Hình người: Portal không tự biết được, cần người xác nhận (biên bản chạy lại, report, slides, bảng params / FLOPs).
@@ -43,6 +49,7 @@ Trang gồm (từ trên xuống). Trang dùng icon và logo, ít chữ. Rê chu�
 | --- | --- | --- |
 | 🚀 **Release** | `release.yml` | Build Engine TensorRT trên L4, đẩy image lên ECR, ghi tag vào GitOps cho Triton (~10–30 phút) |
 | ⏻ **Bật / Tắt Triton** | `serve.yml` | Đổi `replicas` của Triton trong GitOps thành 1 hoặc 0, không build lại |
+| ☰ **Tạo** biến thể | `compress.yml` | Tạo model từ baseline trên L4, đo Top-1, đăng ký vào MLflow |
 | ⏱ **Benchmark** | `benchmark.yml` | Release nếu cần, bật Triton với version đó, chạy Smoke test và Perf Analyzer, ghi kết quả vào MLflow, rồi tắt GPU (trừ khi bật ô ⏻ cạnh nút) |
 
 - **Kết quả benchmark**: bốn biểu đồ, đọc từ run MLflow của từng version.
@@ -54,6 +61,12 @@ Trang gồm (từ trên xuống). Trang dùng icon và logo, ít chữ. Rê chu�
   - Mỗi run có tên tác vụ, version (bấm để tới dòng của nó), tên model (khi có từ 2 model) và người bấm. Logo GitHub nghĩa là chạy từ GitHub, icon cửa sổ nghĩa là chạy từ Portal.
   - Có thời điểm chạy, thời lượng và chi phí ước tính theo thời gian từng bước (GitHub jobs API): node GPU L4 từ lúc bắt đầu build / bật Triton tới lúc xong, node load gen trong bước đo, mỗi node thêm 10 phút chờ Cluster Autoscaler tắt. Run đang xếp hàng, hoặc lỗi trước khi cần GPU, ghi "–". Không tính thời gian giữ GPU sau Benchmark và phí truyền dữ liệu giữa hai AZ (node GPU có thể ở AZ khác node load gen). Rê chuột lên thời điểm để xem giờ Việt Nam.
 
+- **Dành cho dev**:
+  - **Đẩy code lên**: 5 bước từ tạo nhánh tới merge, có nút chép lệnh, và việc gì tự chạy sau khi merge từng thư mục.
+  - **Pull request đang mở** và commit mới nhất trên `main`, kèm kết quả CI. Nhãn *Portal đang chạy* ở commit mà Portal này được build.
+  - **Từ terminal**: lệnh của CLI và API.
+  - **GitHub token**: còn bao nhiêu ngày, và ô đổi token (chỉ tài khoản trong `PORTAL_ADMINS`). Từ 21 ngày trước khi hết hạn, đầu trang có nhắc.
+
 Khi một nguồn dữ liệu lỗi, trang vẫn hiện phần còn lại và ghi rõ nguồn nào lỗi (ví dụ "token GitHub sai hoặc hết hạn", "Không đọc được MLflow registry"), không hiện thành "chưa có gì".
 
 Mẹo khi demo:
@@ -62,7 +75,7 @@ Mẹo khi demo:
 - Release và Benchmark chạy lần lượt: bấm khi đang có tác vụ thì yêu cầu xếp hàng chờ tới lượt.
 - Muốn gọi thử Triton sau khi đo thì bật ô ⏻ cạnh nút Benchmark. Xong nhớ bấm **Tắt Triton**.
 
-Portal không lưu gì cả: dữ liệu đọc từ MLflow (bằng tài khoản của bạn), từ Kubernetes (Deployment và pod `serving/triton`, danh sách node và persistent volume; chỉ đọc), từ Mimir (số đo GPU), từ GitHub Actions và từ AWS Budgets / Cost Explorer (IAM role `apollo-mlops-portal` qua EKS Pod Identity, chỉ đọc: `ce:GetCostAndUsage` và `budgets:ViewBudget` trên budget của platform; Terraform `infra/terraform/environments/dev/foundation/iam.tf`). Portal gọi AWS bằng HTTPS và tự ký SigV4 (`portal/billing.py`), image không cần AWS SDK. Pod chỉ nhận quyền lúc khởi động: pod chạy từ trước khi có Pod Identity association thì cần khởi động lại.
+Portal không có cơ sở dữ liệu riêng (file đang tải lên nằm tạm ở `/tmp` và bị xoá sau khi đăng ký): dữ liệu đọc từ MLflow (bằng tài khoản của bạn), từ Kubernetes (Deployment và pod `serving/triton`, danh sách node và persistent volume; chỉ đọc), từ Mimir (số đo GPU), từ GitHub Actions và từ AWS Budgets / Cost Explorer (IAM role `apollo-mlops-portal` qua EKS Pod Identity, chỉ đọc: `ce:GetCostAndUsage` và `budgets:ViewBudget` trên budget của platform; Terraform `infra/terraform/environments/dev/foundation/iam.tf`). Portal gọi AWS bằng HTTPS và tự ký SigV4 (`portal/billing.py`), image không cần AWS SDK. Pod chỉ nhận quyền lúc khởi động: pod chạy từ trước khi có Pod Identity association thì cần khởi động lại.
 
 Lưu ý quyền Cost Explorer: `ce:GetCostAndUsage` không giới hạn được theo region hay budget, nên role của Portal đọc được chi phí của **cả tài khoản AWS dùng chung**, không chỉ Seoul. Portal chỉ hỏi ap-northeast-2, nhưng ai chiếm được pod Portal thì đọc được hoá đơn của các region khác (chỉ đọc, không sửa được gì). Nếu chủ tài khoản không chấp nhận điều này, bỏ statement `ReadCostAndUsage` trong `iam.tf`: Portal vẫn chạy, chỉ còn số Budgets (đã dùng, dự báo), không còn biểu đồ theo ngày.
 
@@ -86,14 +99,15 @@ python3 apollo.py status
 | `cost` | Chi phí tháng này và 14 ngày qua |
 | `runs`, `log [số]`, `watch [số]` | Lịch sử, log, theo dõi tới khi xong (không ghi số: run đang chạy, hoặc gần nhất) |
 | `release N`, `benchmark N [--keep]` | Như hai nút trên trang; `--keep` giữ GPU chạy sau khi đo |
+| `compress fp16\|int8\|pruned\|distilled\|all` | Tạo biến thể từ baseline |
 | `on`, `off` | Bật / tắt Triton |
 | `register <thư mục> [-m model]` | Đăng ký Model version. Cần clone repo này và có [uv](https://docs.astral.sh/uv/) |
 
-- `release`, `benchmark`, `on`, `off` đều hỏi lại trước khi gửi. Trong script thì thêm `--yes`; `--watch` đợi tới khi xong và trả mã lỗi khác 0 nếu run hỏng.
+- `compress`, `release`, `benchmark`, `on`, `off` đều hỏi lại trước khi gửi. Trong script thì thêm `--yes`; `--watch` đợi tới khi xong và trả mã lỗi khác 0 nếu run hỏng.
 - Lệnh đọc nào cũng có `--json`.
 - `login` lưu mật khẩu ở `~/.config/apollo/login.json`, chỉ tài khoản của bạn trên máy đó đọc được. Máy dùng chung thì chạy `logout` khi xong, hoặc dùng biến môi trường `APOLLO_USER`, `APOLLO_PASSWORD`.
 
-CLI gọi API JSON của Portal (`portal/api.py`): `GET /api/{status,models,versions,check,cost,runs}`, `GET /api/runs/<số>[/log]`, `POST /api/{release,benchmark,serve}`. Lệnh POST cần header `X-Apollo-Client` để trang web khác không lợi dụng được phiên đăng nhập trong trình duyệt. API dùng chung mọi kiểm tra với nút bấm trên trang, kể cả `PORTAL_OPERATORS`.
+CLI gọi API JSON của Portal (`portal/api.py`): `GET /api/{status,models,versions,check,cost,runs}`, `GET /api/runs/<số>[/log]`, `POST /api/{release,benchmark,compress,serve}`. Lệnh POST cần header `X-Apollo-Client` để trang web khác không lợi dụng được phiên đăng nhập trong trình duyệt. API dùng chung mọi kiểm tra với nút bấm trên trang, kể cả `PORTAL_OPERATORS`.
 
 ## Bật nút Release/Benchmark (làm một lần)
 
@@ -108,9 +122,10 @@ Portal cần một GitHub token để gọi `workflow_dispatch`. Chưa có token
    read -rsp 'Token: ' T; echo; [ -n "$T" ] && printf %s "$T" | kubectl -n portal create secret generic portal-github --from-file=token=/dev/stdin --dry-run=client -o yaml | kubectl apply -f -; unset T
    kubectl -n portal rollout restart deploy/portal
    ```
-3. Đổi token (hết hạn hoặc lộ): GitHub → Fine-grained tokens → `apollo-model-portal` → **Regenerate token**, rồi chạy lại bước 2.
+3. Đổi token (sắp hết hạn hoặc lộ): vào Portal, mục **Dành cho dev → GitHub token**, tạo token mới rồi dán vào. Portal thử token với GitHub trước; dùng được mới ghi vào Secret và có hiệu lực ngay. Token không hiện lại trên trang và không vào log. Sau đó xoá token cũ trên GitHub.
+   - Cần `PORTAL_ADMINS` trong `envs/dev/portal/portal.yaml` và Role `portal-token-writer` (repo GitOps). Thiếu một trong hai thì làm lại bước 2.
 
-Hiện tại: token `apollo-model-portal` tạo ngày 20/11/2026, hết hạn 30/12/2026. Revoke khi gỡ hạ tầng.
+Revoke token khi gỡ hạ tầng.
 
 ## Phát triển
 
