@@ -1,0 +1,38 @@
+# Builds the report and the slides (LaTeX) from docs/report and the numbers in benchmarks/.
+# The PDFs are in the run's Artifacts.
+name: docs
+
+on:
+  pull_request:
+    paths: [docs/report/**, benchmarks/**, .github/workflows/docs.yml]
+  push:
+    branches: [main]
+    paths: [docs/report/**, benchmarks/**, .github/workflows/docs.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pdf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LaTeX
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends texlive-xetex texlive-latex-extra texlive-fonts-extra texlive-pictures latexmk fonts-noto-core fonts-noto-mono >/dev/null
+      - run: python3 docs/report/build_data.py
+      - name: Build
+        working-directory: docs/report
+        run: latexmk -xelatex -interaction=nonstopmode -halt-on-error report.tex slides.tex
+      - name: Show problems
+        if: always()
+        working-directory: docs/report
+        run: grep -hE '^!|^l\.[0-9]+|Missing character|Overfull|undefined' report.log slides.log | sort | uniq -c | head -60 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apollo-report-and-slides
+          path: docs/report/*.pdf

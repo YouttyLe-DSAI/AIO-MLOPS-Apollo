@@ -59,6 +59,14 @@ def test_missing_variants_can_be_built_from_their_tile(with_baseline):
     assert 'name="variant" value="int8"' not in body and '<option value="int8" disabled>INT8 ✓ đã có' in body
 
 
+def test_the_variant_menu_says_when_nothing_is_left(with_baseline):
+    for n, (variant, precision) in enumerate((("baseline", "FP16"), ("baseline", "INT8"), ("pruned", "FP32"), ("distilled", "FP32")), 3):
+        with_baseline.state["versions"]["model_versions"].append({"version": str(n), "creation_timestamp": n, "status": "READY", "tags": tag_list(
+            model_version_id=f"resnet18-{variant}-{precision.lower()}-v1", variant=variant, target_precision=precision, offline_top1_accuracy="0.94")})
+    body = with_baseline.get("/", headers=AUTH).text
+    assert '<select name="variant" aria-label="Biến thể" disabled><option>Đã có đủ 4 biến thể</option></select>' in body
+
+
 def test_compress_is_dispatched_once(with_baseline, monkeypatch):
     r = with_baseline.post("/actions/compress", data={"variant": "int8"}, headers=SAME_ORIGIN, follow_redirects=False)
     assert r.status_code == 303 and "ok=compress" in r.headers["location"]

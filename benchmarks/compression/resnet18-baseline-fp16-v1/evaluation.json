@@ -1,0 +1,23 @@
+{
+  "model_version_id": "resnet18-baseline-fp16-v1",
+  "precision": "FP16",
+  "top1_onnx": 0.9485,
+  "top1_tensorrt": 0.9485,
+  "agreement": 1.0,
+  "baseline_top1": 0.9485,
+  "per_class": {
+    "airplane": 0.953,
+    "automobile": 0.976,
+    "bird": 0.921,
+    "cat": 0.894,
+    "deer": 0.961,
+    "dog": 0.914,
+    "frog": 0.976,
+    "horse": 0.965,
+    "ship": 0.958,
+    "truck": 0.967
+  },
+  "onnx_bytes": 22351347,
+  "engine_bytes": 22598972,
+  "gpu": "NVIDIA L4"
+}

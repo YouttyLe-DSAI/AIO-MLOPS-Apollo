@@ -1,0 +1,212 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\input{common.tex}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{normal text}{fg=ink,bg=white}\setbeamercolor{frametitle}{fg=ink,bg=white}\setbeamercolor{structure}{fg=accent}
+\setbeamerfont{frametitle}{size=\Large,series=\bfseries}
+\setbeamertemplate{frametitle}{\vspace{5mm}\insertframetitle\par}
+\setbeamertemplate{footline}{\hbox to\paperwidth{\hskip 8mm{\tiny\color{muted}Apollo · AIO-MLOps 2026}\hfill{\tiny\color{muted}\insertframenumber}\hskip 8mm}\vskip 3mm}
+\setbeamersize{text margin left=10mm,text margin right=10mm}
+\setbeamertemplate{itemize item}{\textcolor{accent}{\small\raisebox{0.2ex}{$\bullet$}}}
+\setlength{\leftmargini}{14pt}\setlength{\parskip}{4pt}
+\newcommand{\vi}[1]{{\color{muted}\small #1}}
+\newcommand{\stat}[2]{\begin{minipage}[t]{.3\textwidth}\centering{\fontsize{28}{32}\selectfont\bfseries\color{accent}#1}\\[3pt]{\small #2}\end{minipage}}
+\newcommand{\divider}[2]{{\setbeamercolor{background canvas}{bg=accent}\begin{frame}[plain]\vfill{\color{white}\Huge\bfseries #1}\\[8pt]{\color{white}\large #2}\vfill\end{frame}}}
+\newcommand{\stepno}[1]{\tikz[baseline=(n.base)]\node[circle,fill=accent,text=white,inner sep=1.6pt,font=\scriptsize\bfseries](n){#1};}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\begin{document}
+
+\begin{frame}[plain]\vfill
+{\color{accent}\rule{25mm}{2.5pt}}\\[8pt]{\Huge\bfseries Apollo}\\[6pt]{\Large Nén model và phục vụ qua Triton}\\[14pt]
+{\color{muted}Tuấn · Hoàng · Mạnh · Nam\\Tháng 12/2026}\vfill\end{frame}
+
+\begin{frame}{Câu hỏi của dự án}
+\vfill{\Large Model \textbf{nhỏ hơn}, hoặc chạy ở \textbf{độ chính xác số thấp hơn}, có thật sự:}\\[14pt]
+\large\textcolor{accent}{\faTachometer*}\ \ nhanh hơn?\qquad\textcolor{accent}{\faMemory}\ \ tốn ít VRAM hơn?\qquad\textcolor{accent}{\faBullseye}\ \ vẫn đoán đúng?\\[14pt]
+\normalsize khi phục vụ thật qua \textbf{Triton} trên GPU \textbf{NVIDIA L4}.\vfill\end{frame}
+
+\begin{frame}{Trả lời ngắn}
+\vfill\centering\stat{$\times$\intSpeed}{INT8 nhanh gấp \intSpeed{} lần baseline}\hfill\stat{\intDelta}{điểm \% Top-1 của INT8 so với baseline}\hfill\stat{\baseVram\,$\to$\,\intVram}{MiB VRAM: gần như không giảm}\vfill\end{frame}
+
+\divider{A. Kết quả}{Đã làm gì, đo thế nào, được gì}
+
+\begin{frame}{Đường đi của một model}
+\centering\begin{tikzpicture}[node distance=5mm and 6mm]
+\node[box](a){\textcolor{accent}{\faUpload}\\\textbf{Đăng ký}\\\scriptsize ONNX + meta};
+\node[box,right=of a](b){\textcolor{accent}{\faCompressArrowsAlt}\\\textbf{Nén}\\\scriptsize 4 kiểu};
+\node[box,right=of b](c){\textcolor{accent}{\faRocket}\\\textbf{Release}\\\scriptsize TensorRT};
+\node[box,right=of c](d){\textcolor{accent}{\faServer}\\\textbf{Phục vụ}\\\scriptsize Triton, L4};
+\node[box,right=of d](e){\textcolor{accent}{\faTachometer*}\\\textbf{Đo}\\\scriptsize 12 cấu hình};
+\foreach \x/\y in {a/b,b/c,c/d,d/e}\draw[go](\x)--(\y);
+\node[hot,below=10mm of c,minimum width=95mm](m){\faDatabase\ \ \textbf{MLflow}: mọi version, số đo, file gốc};
+\foreach \x in {a,b,e}\draw[go](\x.south)--(\x.south|-m.north);
+\end{tikzpicture}\\[8pt]Mỗi bước là \textbf{một nút} trên Portal.\end{frame}
+
+\begin{frame}{Baseline: điểm xuất phát}
+\begin{columns}[c]\column{.52\textwidth}
+\begin{itemize}\item ResNet-18, train từ đầu, 100 epoch\item CIFAR-10: ảnh 32$\times$32, 10 lớp\item 45.000 train · 5.000 validation · 10.000 test\item Test chỉ để báo cáo, không để chọn\end{itemize}
+\column{.44\textwidth}\centering{\fontsize{30}{34}\selectfont\bfseries\color{accent}\baseTop{} \%}\\[3pt]Top-1 trên tập test\\[8pt]\vi{11,17 triệu tham số · 42,6 MiB}\end{columns}\end{frame}
+
+\begin{frame}{Bốn cách nén}
+\begin{tabularx}{\textwidth}{@{}p{30mm}Lp{36mm}@{}}\toprule
+\dotc{chalf} \textbf{FP16} & số 32 bit $\to$ 16 bit & không train lại\\
+\dotc{cint} \textbf{INT8} & số 32 bit $\to$ số nguyên 8 bit & \calImages{} ảnh để lấy thang đo\\
+\dotc{cprune} \textbf{Pruning} & bỏ 50 \% số kênh của mọi lớp & train thêm 60 epoch\\
+\dotc{cdist} \textbf{Distillation} & ResNet-50 dạy ResNet-18 & train 100 epoch\\\bottomrule\end{tabularx}\end{frame}
+
+\begin{frame}{INT8: chọn thang đo bằng số liệu}
+Thử 3 cách, giữ cách tốt nhất trên \textbf{validation} (không nhìn tập test):\\[10pt]
+\centering\stat{\calMinmax}{minmax (\%)}\hfill\stat{\calEntropy}{entropy (\%)}\hfill\stat{\calPercentile}{\textbf{percentile} (\%) \yes}\\[14pt]
+\raggedright\vi{\calImages{} ảnh calibration đều lấy từ tập train; \calOverlap{} ảnh trùng validation.}\end{frame}
+
+\begin{frame}{Pruning: model thật sự nhỏ đi}
+\begin{tabularx}{\textwidth}{@{}Lrrr@{}}\toprule & Trước & Sau & Giảm\\\midrule
+Tham số & \pruneParamsBefore & \pruneParamsAfter & \pruneCut{} \%\\
+Phép tính (triệu MAC) & \pruneMacsBefore & \pruneMacsAfter & \pruneMacsCut{} \%\\\bottomrule\end{tabularx}\\[12pt]
+Vừa cắt xong chỉ đúng \textbf{\pruneValBefore{} \%}, gần như đoán bừa.\\Train thêm 60 epoch (4 phút trên L4): \textbf{94,70 \%} trên validation.\end{frame}
+
+\begin{frame}{Distillation: thầy phải giỏi hơn trò}
+\begin{columns}[c]\column{.5\textwidth}\begin{itemize}\item Thầy: ResNet-50\item Trò: ResNet-18, cùng kiến trúc baseline\item Trò học từ xác suất của thầy, không chỉ từ nhãn\end{itemize}
+\column{.46\textwidth}\begin{tabularx}{\textwidth}{@{}Lr@{}}\toprule & Top-1\\\midrule Thầy & 94,38 \%\\Baseline & \baseTop{} \%\\\textbf{Trò} & \textbf{\distTop{} \%}\\\bottomrule\end{tabularx}\end{columns}
+\vspace{10pt}Hơn baseline 16 ảnh trên 10.000: \textbf{nằm trong sai số}, coi như ngang nhau.\end{frame}
+
+\begin{frame}{Đo thế nào cho công bằng}
+\begin{itemize}\setlength{\itemsep}{5pt}
+\item \textbf{Đúng trước, nhanh sau:} 10.000 ảnh qua Triton, lệch quá 0,5 điểm \% thì dừng
+\item \textbf{12 cấu hình:} 1 tới 32 luồng, mỗi yêu cầu 1 hoặc 8 ảnh
+\item \textbf{1 lần nháp + 3 lần đo}; dao động nhiều nhất \cvMax{} \%
+\item Cùng GPU L4, cùng Triton 2.73.0, cùng cấu hình
+\item Máy gửi yêu cầu là \textbf{máy riêng}\end{itemize}\end{frame}
+
+\begin{frame}{Tốc độ tối đa: INT8 dẫn đầu}
+\centering\begin{tikzpicture}\modelbars{kimages}{width=.86\textwidth,height=54mm,bar width=12pt,xlabel={nghìn ảnh/s},nodes near coords={\pgfmathprintnumber[fixed,precision=1,zerofill]{\pgfplotspointmeta}},enlarge x limits={upper,value=0.1}}\end{tikzpicture}\\
+\vi{FP16 gấp \halfSpeed{} lần · INT8 gấp \intSpeed{} lần · Pruning gấp \pruneSpeed{} lần · Distillation như baseline}\end{frame}
+
+\begin{frame}{Độ trễ khi gọi từng ảnh}
+\centering\begin{tikzpicture}\modelbars{p95}{width=.86\textwidth,height=54mm,bar width=12pt,xlabel={p95, ms (ngắn hơn là tốt hơn)},nodes near coords={\pgfmathprintnumber[fixed,precision=2,zerofill]{\pgfplotspointmeta}},enlarge x limits={upper,value=0.1}}\end{tikzpicture}\\
+\vi{INT8 giảm \intPnfCut{} \% độ trễ. p95: 95 \% yêu cầu nhanh hơn số này.}\end{frame}
+
+\begin{frame}{Khi nhiều người gọi cùng lúc}
+\centering\begin{tikzpicture}\begin{axis}[conc,width=.82\textwidth,height=60mm,ymin=0,ylabel={nghìn ảnh/s, 8 ảnh/yêu cầu},legend pos=outer north east,legend cell align=left]
+\fivelines{8}{kimages}\legend{Baseline FP32,FP16,INT8,Pruning,Distillation}\end{axis}\end{tikzpicture}\\
+\vi{Baseline đầy từ khoảng 16 luồng: thêm người gọi chỉ thêm thời gian chờ.}\end{frame}
+
+\begin{frame}{Độ chính xác: giữ được gần hết}
+\begin{tabularx}{\textwidth}{@{}Lrrl@{}}\toprule Model & Top-1 & So với baseline & Nhận xét\\\midrule
+\dotc{cbase} Baseline & \baseTop{} \% & mốc & \\\dotc{chalf} FP16 & \halfTop{} \% & \halfDelta & giữ nguyên\\\dotc{cint} INT8 & \intTop{} \% & \intDelta & trong sai số\\
+\dotc{cprune} Pruning & \pruneTop{} \% & \pruneDelta & mất thật, chủ yếu ở lớp khó\\\dotc{cdist} Distillation & \distTop{} \% & \distDelta & trong sai số\\\bottomrule\end{tabularx}\\[6pt]
+\vi{Sai số của phép đo 10.000 ảnh: khoảng $\pm$0,4 điểm \%.}\end{frame}
+
+\begin{frame}{VRAM: vì sao gần như không giảm}
+\begin{columns}[c]\column{.44\textwidth}\begin{tabularx}{\textwidth}{@{}Lr@{}}\toprule Model & MiB\\\midrule Baseline & \baseVram\\FP16 & \halfVram\\INT8 & \intVram\\Pruning & \pruneVram\\Distillation & \distVram\\\bottomrule\end{tabularx}
+\column{.5\textwidth}\begin{itemize}\setlength{\itemsep}{6pt}\item File INT8 nhỏ bằng 1/4, VRAM thì không\item Phần lớn là phần nền: CUDA, TensorRT, Triton\item Model lớn hơn có thể khác; dự án chưa đo\end{itemize}\end{columns}\end{frame}
+
+\begin{frame}{Nên chọn model nào}
+\begin{tabularx}{\textwidth}{@{}Ll@{}}\toprule Bạn cần & Chọn\\\midrule
+Nhanh nhất & \dotc{cint} \textbf{INT8}\\Không đổi độ chính xác, làm nhanh trong 5 phút & \dotc{chalf} \textbf{FP16}\\
+Ít tham số, ít phép tính & \dotc{cprune} \textbf{Pruning}\\Model nhỏ đoán đúng hơn & \dotc{cdist} \textbf{Distillation}, khi có thầy giỏi hơn hẳn\\\bottomrule\end{tabularx}\\[10pt]
+\vi{Giới hạn: một seed, một dataset ảnh nhỏ, một loại GPU. Chưa thử kết hợp các cách.}\end{frame}
+
+\divider{B. Cách dùng}{Chỉ cần trình duyệt và một tài khoản}
+
+\begin{frame}{Bắt đầu}
+\begin{columns}[c]\column{.36\textwidth}\stepno{1} Mở Portal\\[8pt]\stepno{2} Đăng nhập bằng tài khoản MLflow\\[8pt]\stepno{3} Chọn một thẻ ở \textbf{Thao tác}\\[12pt]\vi{portal.3-39-32-158.sslip.io}
+\column{.6\textwidth}\includegraphics[width=\textwidth]{img/actions-slide.png}\end{columns}\end{frame}
+
+\begin{frame}{Mỗi việc một nút}
+\begin{tabularx}{\textwidth}{@{}Llll@{}}\toprule Tôi muốn & Bấm & Thời gian & Chi phí\\\midrule
+\faUpload\ \ Đưa model lên & \btn{Đăng ký} & 1 phút & 0\\\faCompressArrowsAlt\ \ Nén baseline & \btn{Tạo} & 5 phút – 2 giờ & \textasciitilde\$1/giờ\\
+\faRocket\ \ Gắn vào Triton & \btn{Đưa lên} & 10–30 phút & \textasciitilde\$1/giờ\\\faTachometer*\ \ Đo tốc độ & \btn{Đo} & 30 phút & \textasciitilde\$1\\
+\faPowerOff\ \ Gọi thử & \btn{Bật Triton} / \btn{Tắt Triton} & 10 phút & \textasciitilde\$1/giờ\\\bottomrule\end{tabularx}\\[8pt]
+\textcolor{accent}{\faLightbulb}\ Đường ngắn nhất: \textbf{Đăng ký}, rồi \textbf{Đo}. Bước Đo tự làm phần còn lại.\end{frame}
+
+\begin{frame}[fragile]{Thêm model: cần hai file}
+\begin{columns}[T]\column{.3\textwidth}\faFile*\ \ \code{model.onnx}\\\vi{tối đa 300 MB}\\[12pt]\faFile*\ \ \code{meta.yaml}\\\vi{mẫu bên cạnh}\\[12pt]\textcolor{warn}{\faExclamationTriangle}\ \small Mỗi model một \code{id} riêng
+\column{.67\textwidth}\begin{cmd}\begin{sh}
+model_version_id: resnet18-cua-toi-fp32-v1
+variant: baseline
+target_precision: FP32      # khớp file ONNX
+artifact_format: onnx
+input:  {name: input, dtype: float32,
+         shape: [-1, 3, 32, 32]}
+output: {name: logits, dtype: float32,
+         shape: [-1, 10]}
+num_classes: 10
+offline_top1_accuracy: 0.9485
+\end{sh}\end{cmd}\end{columns}\end{frame}
+
+\begin{frame}{Đo xong thì nhìn vào đâu}
+\includegraphics[width=\textwidth]{img/versions.png}\\[6pt]
+\small\textbf{Top-1}: đoán đúng bao nhiêu\quad\textbf{Ảnh/s}: nhanh cỡ nào, gấp mấy lần mốc\quad\textbf{p95}: chờ bao lâu\quad\textbf{Smoke test ✓}: Triton trả lời đúng\end{frame}
+
+\begin{frame}{So sánh bằng biểu đồ}\centering\includegraphics[width=\textwidth,height=.74\textheight,keepaspectratio]{img/charts.png}\end{frame}
+
+\begin{frame}[fragile]{Thích dòng lệnh hơn?}
+\begin{cmd}\begin{sh}
+curl -fsSLO https://portal.3-39-32-158.sslip.io/apollo.py
+python3 apollo.py login
+python3 apollo.py versions
+python3 apollo.py compress int8
+python3 apollo.py benchmark 4 --watch
+python3 apollo.py log
+\end{sh}\end{cmd}
+Chỉ cần Python và tài khoản MLflow, không cần quyền AWS.\end{frame}
+
+\begin{frame}{Khi gặp trục trặc}
+\begin{tabularx}{\textwidth}{@{}LL@{}}\toprule Thấy & Làm\\\midrule
+Nút bị mờ & rê chuột lên nút để xem lý do\\``chờ node GPU L4'' lâu & cứ để đó, hệ thống tự thử lại\\Đăng ký bị từ chối & sửa \code{meta.yaml} theo dòng chữ đỏ\\
+Smoke test đỏ & kiểm tra chuẩn hoá ảnh và Top-1 đã khai\\Sửa model mà số vẫn cũ & đổi \code{model\_version\_id}\\\bottomrule\end{tabularx}\end{frame}
+
+\divider{C. Cài đặt và phát triển}{Dành cho dev}
+
+\begin{frame}{Bên trong có gì}
+\centering\resizebox{.98\textwidth}{!}{\begin{tikzpicture}[node distance=6mm and 12mm]
+\node[hot](p){\faWindowMaximize\ \textbf{Portal}};\node[box,right=14mm of p](ga){\faGithub\ \textbf{GitHub Actions}};
+\node[box,right=16mm of ga](go){\faCodeBranch\ \textbf{Repo GitOps}};\node[box,right=14mm of go](ar){\faSync\ \textbf{Argo CD}};
+\node[box,below=14mm of ga](jb){\faCogs\ \textbf{Job nén, build}\\\scriptsize GPU L4};\node[box,below=14mm of go](bj){\faTachometer*\ \textbf{Job đo}\\\scriptsize máy riêng};
+\node[hot,below=14mm of ar](tr){\faServer\ \textbf{Triton}\\\scriptsize GPU L4};\node[box,below=14mm of p](ml){\faDatabase\ \textbf{MLflow}};
+\draw[go](p)--node[lab,above]{bấm}(ga);\draw[go](ga)--node[lab,above]{ghi tag}(go);\draw[go](go)--(ar);\draw[go](ar)--(tr);\draw[go](ga)--(jb);\draw[go](ga.south east)--(bj.north west);
+\draw[go](bj)--node[lab,above]{gửi ảnh}(tr);\draw[go](jb)--(ml);\draw[go](ml)--(p);\draw[go](bj.south)--++(0,-5mm)-|node[lab,pos=.25,below]{số đo}(ml.south);
+\end{tikzpicture}}\\[8pt]
+\small Muốn đổi gì trên cluster thì \textbf{đổi trong Git}. GPU chỉ bật khi có việc.\end{frame}
+
+\begin{frame}{Dựng từ đầu: 6 bước}
+\begin{tabularx}{\textwidth}{@{}lLl@{}}\toprule
+\stepno{1} & Kiểm tra tài khoản AWS, hạn mức GPU & \code{preflight.sh}\\\stepno{2} & Sửa giá trị riêng: vùng, số tài khoản, email & \code{*.tfvars}\\
+\stepno{3} & Tạo hạ tầng, khoảng 30 phút & \code{terraform apply}\\\stepno{4} & Nối GitHub với cluster & \code{gh variable}, \code{gh secret}\\
+\stepno{5} & Tạo người dùng và token Portal & \code{mlflow-create-user.sh}\\\stepno{6} & Thử cả vòng: Đăng ký, rồi Đo & Portal\\\bottomrule\end{tabularx}\\[8pt]
+\vi{Lệnh đầy đủ: report, Phần C.}\end{frame}
+
+\begin{frame}[fragile]{Bước 3: lệnh tạo hạ tầng}
+\begin{cmd}\begin{sh}
+cd infra/terraform && E=environments/dev
+terraform -chdir=bootstrap init && terraform -chdir=bootstrap apply
+terraform -chdir=bootstrap output -raw backend_hcl > backend.hcl
+
+terraform -chdir=$E/foundation init -backend-config=../../../backend.hcl
+terraform -chdir=$E/foundation plan -out=tfplan    # đọc kỹ
+terraform -chdir=$E/foundation apply tfplan
+
+terraform -chdir=$E/platform init -backend-config=../../../backend.hcl
+GITHUB_TOKEN=$(gh auth token) terraform -chdir=$E/platform apply
+\end{sh}\end{cmd}\end{frame}
+
+\begin{frame}[fragile]{Thêm tính năng: nhánh, PR, merge}
+\begin{cmd}\begin{sh}
+git fetch origin && git switch -c feat/ten-viec origin/main
+git push -u origin HEAD && gh pr create
+\end{sh}\end{cmd}
+\begin{tabularx}{\textwidth}{@{}lL@{}}\toprule Merge thư mục & Thì\\\midrule\code{portal/} & tự deploy sau khoảng 5 phút\\\code{src/compression/} & dùng ngay ở lần Tạo sau\\
+\code{infra/release}, \code{infra/benchmark} & dùng ngay ở lần Release hoặc Đo sau\\\code{infra/terraform/} & \textbf{không} tự chạy, phải plan rồi apply\\\bottomrule\end{tabularx}\end{frame}
+
+\begin{frame}{Chi phí}
+\vfill\centering\stat{\$5}{mỗi ngày, phần nền luôn chạy}\hfill\stat{\$0,99}{mỗi giờ GPU L4, chỉ khi có việc}\hfill\stat{\textasciitilde\$1}{cho một lần đo đầy đủ}\\[18pt]
+\normalsize Ngân sách \$300/tháng. GPU tự tắt sau khoảng 10 phút rảnh.\vfill\end{frame}
+
+\begin{frame}{Đã xong gì, còn gì}
+\begin{tabularx}{\textwidth}{@{}lL@{}}\yes & 5 nhóm model, đo đủ 12 cấu hình, số liệu truy vết được\\\yes & Calibration không dùng tập test; pruning có số tham số trước và sau\\
+\yes & Portal, dòng lệnh, report, slides\\\half & Chưa có người ngoài chạy lại từ đầu theo hướng dẫn\\\half & Chưa thử kết hợp pruning với INT8; mỗi model mới train một seed\end{tabularx}\end{frame}
+
+\begin{frame}[plain]\vfill{\Huge\bfseries Cảm ơn}\\[10pt]
+\faGlobe\ \ portal.3-39-32-158.sslip.io\\[4pt]\faGithub\ \ YouttyLe-DSAI/AIO-MLOPS-Apollo\\[4pt]\faBook\ \ Report: kết quả, hướng dẫn dùng, hướng dẫn cài đặt\vfill\end{frame}
+\end{document}

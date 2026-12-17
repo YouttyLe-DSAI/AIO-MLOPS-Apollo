@@ -1,0 +1,443 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[a4paper,margin=21mm,top=20mm,bottom=20mm]{geometry}
+\input{common.tex}
+\usepackage{titlesec,enumitem,fancyhdr,caption}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Apollo: nén model và phục vụ qua Triton},pdfauthor={Nhóm Apollo}}
+\renewcommand{\contentsname}{Nội dung}\renewcommand{\figurename}{Hình}\renewcommand{\tablename}{Bảng}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}\linespread{1.08}\color{ink}
+\titleformat{\part}[block]{\Large\bfseries\color{accent}}{}{0pt}{}\titlespacing*{\part}{0pt}{0pt}{8pt}
+\titleformat{\section}{\large\bfseries}{\thesection}{8pt}{}\titlespacing*{\section}{0pt}{14pt}{4pt}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{7pt}{}\titlespacing*{\subsection}{0pt}{10pt}{2pt}
+\setlist{nosep,leftmargin=15pt,itemsep=2.5pt,topsep=3pt}
+\captionsetup{font={small,color=muted},labelfont=bf,skip=5pt}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\footnotesize\color{muted}Apollo · AIO-MLOps 2026}\fancyfoot[R]{\footnotesize\color{muted}\thepage}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\renewcommand{\arraystretch}{1.22}
+\newcommand{\vi}[1]{{\color{muted}\small #1}}
+
+\begin{document}
+\thispagestyle{empty}
+{\color{accent}\rule{28mm}{2.5pt}}\\[8pt]
+{\LARGE\bfseries Apollo}\\[4pt]
+{\Large Nén model và phục vụ qua Triton:\\ kết quả đo và hướng dẫn sử dụng từ đầu đến cuối}\\[8pt]
+{\color{muted}Nhóm Apollo: Tuấn, Hoàng, Mạnh, Nam\quad·\quad Tháng 12/2026\quad·\quad \url{https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo}}
+
+\vspace{6pt}
+\section*{Tóm tắt}
+\textbf{Câu hỏi:} model nhỏ hơn, hoặc chạy ở độ chính xác số thấp hơn, có thật sự nhanh hơn và tốn ít bộ nhớ GPU hơn khi phục vụ qua Triton không?
+
+\textbf{Trả lời:} nhanh hơn rõ rệt, nhưng bộ nhớ GPU giảm rất ít. Bản \textbf{INT8} nhanh gấp \textbf{\intSpeed{} lần} baseline và Top-1 chỉ đổi \intDelta{} điểm \%.
+
+\begin{table}[h]\centering\small
+\begin{tabularx}{\textwidth}{@{}Lrrrrrr@{}}\toprule
+Model & Top-1 & So với baseline & Tối đa (ảnh/s) & Nhanh gấp & p95, 1 ảnh & VRAM \\\midrule
+\dotc{cbase} Baseline FP32 & \baseTop{} \% & mốc & \baseMax & 1 & \basePnf{} ms & \baseVram{} MiB\\
+\dotc{chalf} FP16 & \halfTop{} \% & \halfDelta{} & \halfMax & \halfSpeed & \halfPnf{} ms & \halfVram{} MiB\\
+\rowcolor{accent!8}\dotc{cint} \textbf{INT8} & \textbf{\intTop{} \%} & \intDelta{} & \textbf{\intMax} & \textbf{\intSpeed} & \textbf{\intPnf{} ms} & \intVram{} MiB\\
+\dotc{cprune} Pruning (còn 1/4 tham số) & \pruneTop{} \% & \pruneDelta{} & \pruneMax & \pruneSpeed & \prunePnf{} ms & \pruneVram{} MiB\\
+\dotc{cdist} Distillation & \distTop{} \% & \distDelta{} & \distMax & \distSpeed & \distPnf{} ms & \distVram{} MiB\\\bottomrule
+\end{tabularx}
+\caption{ResNet-18 trên CIFAR-10, đo qua Triton trên một GPU NVIDIA L4. ``So với baseline'' tính bằng điểm \%. Top-1 đo trước khi đưa lên Triton; qua Triton lệch nhiều nhất \smokeMax{} điểm \%. p95: 95 \% yêu cầu trả lời nhanh hơn số này.}
+\end{table}
+
+\textbf{Đọc phần nào?}
+\begin{itemize}
+\item Muốn biết kết quả: \textbf{Phần A}.
+\item Muốn dùng nền tảng (thêm model, nén, đo, so sánh): \textbf{Phần B}. Chỉ cần trình duyệt và một tài khoản.
+\item Muốn tự dựng hoặc sửa hệ thống: \textbf{Phần C}.
+\end{itemize}
+\begingroup\setlength{\parskip}{1pt}\small\tableofcontents\endgroup
+\clearpage
+
+% =====================================================================
+\part*{Phần A. Kết quả}\addcontentsline{toc}{part}{Phần A. Kết quả}
+\section{Hệ thống làm gì}
+Một model đi qua năm bước. Mỗi bước là một nút trên trang web \textbf{Model Portal}, và mọi kết quả đều quay về MLflow.
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}[node distance=5mm and 6mm]
+\node[box](a){\textcolor{accent}{\faUpload}\\\textbf{1. Đăng ký}\\\vi{model.onnx}\\\vi{+ meta.yaml}};
+\node[box,right=of a](b){\textcolor{accent}{\faCompressArrowsAlt}\\\textbf{2. Tạo biến thể}\\\vi{FP16, INT8,}\\\vi{pruning, KD}};
+\node[box,right=of b](c){\textcolor{accent}{\faRocket}\\\textbf{3. Release}\\\vi{build engine}\\\vi{TensorRT}};
+\node[box,right=of c](d){\textcolor{accent}{\faServer}\\\textbf{4. Phục vụ}\\\vi{Triton trên}\\\vi{GPU L4}};
+\node[box,right=of d](e){\textcolor{accent}{\faTachometer*}\\\textbf{5. Đo}\\\vi{tốc độ, độ trễ,}\\\vi{Top-1, VRAM}};
+\foreach \x/\y in {a/b,b/c,c/d,d/e}\draw[go](\x)--(\y);
+\node[hot,below=9mm of c,minimum width=96mm](m){\faDatabase\ \ \textbf{MLflow}: mọi version, số đo và file gốc};
+\foreach \x in {a,b,e}\draw[go](\x.south)--(\x.south|-m.north);
+\end{tikzpicture}
+\caption{Đường đi của một model. Bước 2 không bắt buộc.}
+\end{figure}
+
+GPU chỉ bật khi có việc và tự tắt sau khoảng 10 phút rảnh, nên lúc không dùng thì không tốn tiền GPU.
+
+\section{Năm model được tạo ra thế nào}
+Cả năm model dùng chung dữ liệu: 45.000 ảnh train, 5.000 ảnh validation, 10.000 ảnh test của CIFAR-10. Tập test chỉ dùng để báo cáo, không dùng để chọn bất cứ thứ gì.
+
+\begin{tabularx}{\textwidth}{@{}P{28mm}LP{55mm}@{}}\toprule
+Model & Cách làm & Bằng chứng \\\midrule
+\textbf{Baseline FP32} & ResNet-18 train từ đầu, 100 epoch, seed 42 & Top-1 \baseTop{} \%; 11,17 triệu tham số\\
+\textbf{FP16} & Đổi trọng số và phép tính sang số 16 bit, không train lại & File ONNX \halfOnnx{} MiB, bằng nửa baseline (42,6 MiB)\\
+\textbf{INT8} & Đổi sang số nguyên 8 bit, không train lại. Dùng \calImages{} ảnh \emph{train} để tìm thang đo & \calOverlap{} ảnh trùng validation. File ONNX \intOnnx{} MiB, bằng 1/4 baseline\\
+\textbf{Pruning} & Bỏ 50 \% số kênh ở mọi lớp, rồi train thêm 60 epoch & Tham số: \pruneParamsBefore{} $\to$ \pruneParamsAfter{} ($-$\pruneCut{} \%). Phép tính (MAC): \pruneMacsBefore{} $\to$ \pruneMacsAfter{} triệu ($-$\pruneMacsCut{} \%)\\
+\textbf{Distillation} & ResNet-50 (thầy) dạy ResNet-18 (trò), 100 epoch, nhiệt độ 4, trọng số của thầy 0,9 & Thầy đạt 94,38 \%, trò đạt \distTop{} \%\\\bottomrule
+\end{tabularx}
+
+\textbf{Chọn cách calibration cho INT8.} Pipeline thử ba cách và giữ cách tốt nhất trên validation: minmax \calMinmax{} \%, entropy \calEntropy{} \%, \textbf{percentile \calPercentile{} \%}.
+
+\textbf{Vì sao pruning phải train lại.} Ngay sau khi cắt, model chỉ đúng \pruneValBefore{} \% trên validation, gần như đoán bừa (10 lớp). Sau 60 epoch (khoảng 4 phút trên L4) nó lên lại 94,70 \%.
+
+\section{Cách đo}
+\begin{itemize}
+\item \textbf{Cùng điều kiện:} một GPU L4, Triton 2.73.0, TensorRT 26.09, batch tối đa 32, dynamic batching, một bản model trên GPU. Máy gửi yêu cầu là máy riêng, không giành CPU với Triton.
+\item \textbf{Kiểm tra đúng trước, đo nhanh sau:} gửi đủ 10.000 ảnh test qua Triton. Top-1 lệch quá 0,5 điểm \% so với lúc đo ngoài Triton thì dừng. Cả năm model đều đạt.
+\item \textbf{12 cấu hình:} 1, 2, 4, 8, 16, 32 luồng gọi cùng lúc, mỗi yêu cầu 1 hoặc 8 ảnh.
+\item \textbf{Mỗi cấu hình} chạy nháp 1 lần rồi đo 3 lần. Throughput giữa ba lần đo dao động (độ lệch chuẩn / trung bình) nhiều nhất \cvMax{} \%.
+\end{itemize}
+
+\section{Kết quả}
+\subsection{Tốc độ}
+\begin{figure}[h]\centering
+\begin{tikzpicture}\modelbars{kimages}{width=.5\textwidth,height=52mm,title={Tối đa (nghìn ảnh/s)},nodes near coords={\pgfmathprintnumber[fixed,precision=1,zerofill]{\pgfplotspointmeta}},enlarge x limits={upper,value=0.16}}\end{tikzpicture}\hfill
+\begin{tikzpicture}\modelbars{p95}{width=.5\textwidth,height=52mm,title={Độ trễ p95, 1 luồng, 1 ảnh (ms)},nodes near coords={\pgfmathprintnumber[fixed,precision=2,zerofill]{\pgfplotspointmeta}},enlarge x limits={upper,value=0.16}}\end{tikzpicture}
+\caption{Trái: càng dài càng tốt. Phải: càng ngắn càng tốt.}
+\end{figure}
+\begin{itemize}
+\item \textbf{INT8 nhanh nhất} ở cả hai mặt: \intMax{} ảnh/s, và độ trễ p95 giảm \intPnfCut{} \%.
+\item \textbf{FP16 nhanh gấp \halfSpeed{} lần mà không mất độ chính xác}, không cần train lại hay dữ liệu calibration. Đây là bước nên làm đầu tiên.
+\item \textbf{Pruning} giảm phép tính 4 lần nhưng chỉ nhanh gấp \pruneSpeed{} lần. Lúc tải cao GPU đã chạy 100 \%, nên đây là giới hạn của chính GPU: nhiều khả năng các lớp hẹp không tận dụng hết GPU (nhóm chưa đo riêng).
+\item \textbf{Distillation} có tốc độ như baseline, vì trò có đúng kiến trúc của baseline. Nó thay đổi độ chính xác, không thay đổi tốc độ.
+\item \textbf{Gọi từng ảnh thì lợi ít hơn.} Với INT8, phần tính trên GPU giảm từ \baseInfer{} xuống \intInfer{} ms, nhưng cả yêu cầu vẫn mất \intPnf{} ms, vì phần còn lại là gửi, nhận và xếp hàng.
+\end{itemize}
+
+\subsection{Khi nhiều người gọi cùng lúc}
+\begin{figure}[h]\centering
+\begin{tikzpicture}\begin{axis}[conc,name=l,width=.5\textwidth,height=60mm,ymin=0,title={Throughput, 8 ảnh/yêu cầu (nghìn ảnh/s)},legend columns=5,legend to name=lg]
+\fivelines{8}{kimages}\legend{Baseline FP32,FP16,INT8,Pruning,Distillation}\end{axis}
+\begin{axis}[conc,at={(l.outer east)},anchor=outer west,xshift=3mm,width=.5\textwidth,height=60mm,ymin=0,title={Độ trễ p95, 8 ảnh/yêu cầu (ms)}]\fivelines{8}{p95}\end{axis}
+\end{tikzpicture}\\[2pt]\ref{lg}
+\caption{Nhiều luồng hơn cho nhiều ảnh hơn mỗi giây, tới khi GPU đầy. Từ đó chỉ có độ trễ tăng.}
+\end{figure}
+Baseline chạm trần từ khoảng 16 luồng: tăng lên 32 luồng không nhanh hơn, chỉ chờ lâu hơn. Nếu cần phục vụ nhiều hơn mức này, phải đổi sang model nhanh hơn hoặc thêm GPU. Riêng INT8 ở 32 luồng vẫn còn tăng, nên mức tối đa thật có thể cao hơn số trong bảng.
+
+\subsection{Độ chính xác}
+\begin{itemize}
+\item \textbf{FP16, INT8:} gần như giữ nguyên.
+\item \textbf{Pruning:} \pruneDelta{} điểm \%, tức mất khoảng 86 ảnh trên 10.000. Lớp ``cat'' vốn khó nhất giảm từ khoảng 89 \% còn 85,8 \%.
+\item \textbf{Distillation:} \distDelta{} điểm \%, tức 16 ảnh trên 10.000. Sai số thống kê của một phép đo 10.000 ảnh là khoảng $\pm$0,4 điểm \%, nên phải coi là \textbf{ngang baseline}. Lý do dễ hiểu: thầy (94,38 \%) không giỏi hơn baseline nên không có nhiều để dạy.
+\end{itemize}
+
+\subsection{Bộ nhớ GPU}
+VRAM chỉ giảm từ \baseVram{} xuống khoảng \intVram{} MiB, dù file INT8 nhỏ bằng 1/4. Phần lớn VRAM là phần nền của CUDA, TensorRT và Triton, model nào cũng phải có. Với model nhỏ như ResNet-18, nén \textbf{không} giúp tiết kiệm VRAM đáng kể. Model lớn hơn thì phần trọng số mới chiếm nhiều; dự án này chưa đo trường hợp đó.
+
+\section{Nên chọn model nào}
+\begin{tabularx}{\textwidth}{@{}LP{30mm}L@{}}\toprule
+Bạn cần & Chọn & Vì\\\midrule
+Nhanh nhất, chấp nhận lệch rất nhỏ & \textbf{INT8} & Gấp \intSpeed{} lần, Top-1 \intDelta{} điểm \%\\
+Không được thay đổi độ chính xác, không có dữ liệu calibration & \textbf{FP16} & Gấp \halfSpeed{} lần, Top-1 giữ nguyên\\
+Chạy trên máy yếu, cần ít tham số và phép tính & \textbf{Pruning} & Còn 1/4 tham số; đổi lại \pruneDelta{} điểm \%\\
+Tăng độ chính xác của model nhỏ & \textbf{Distillation} & Chỉ đáng làm khi có thầy giỏi hơn hẳn baseline\\\bottomrule
+\end{tabularx}
+
+\textbf{Giới hạn của kết quả này}
+\begin{itemize}
+\item Mỗi model chỉ train một lần (một seed), trên CIFAR-10 ảnh 32$\times$32 và một loại GPU. Đừng suy ra con số cho model hay ảnh lớn hơn.
+\item Baseline chạy FP32 đúng chuẩn (tắt chế độ TF32 tăng tốc của GPU). Vì vậy con số ``nhanh gấp'' là so với FP32 chuẩn.
+\item Baseline đo ngày 23/11, bốn bản còn lại đo ngày 17/12, cùng loại GPU và cùng phiên bản phần mềm. Distillation có cùng kiến trúc với baseline nên là phép đối chứng: hai lần đo cho \baseMax{} và \distMax{} ảnh/s.
+\item Chưa thử kết hợp, ví dụ pruning rồi INT8.
+\end{itemize}
+
+\clearpage
+% =====================================================================
+\part*{Phần B. Hướng dẫn cho người dùng}\addcontentsline{toc}{part}{Phần B. Hướng dẫn cho người dùng}
+\section{Bắt đầu trong 2 phút}
+\begin{enumerate}
+\item Mở \url{https://portal.3-39-32-158.sslip.io}.
+\item Đăng nhập bằng \textbf{tài khoản MLflow} (hỏi Tuấn để có tài khoản).
+\item Kéo tới mục \menu{Thao tác}. Mỗi việc là một thẻ, bấm nút nào cũng có hộp hỏi lại trước khi chạy.
+\end{enumerate}
+\begin{figure}[h]\centering\includegraphics[width=\textwidth]{img/actions.png}
+\caption{Mục \emph{Thao tác} trên Portal.}\end{figure}
+
+\begin{tabularx}{\textwidth}{@{}P{38mm}LP{26mm}P{22mm}@{}}\toprule
+Tôi muốn & Bấm & Thời gian & GPU\\\midrule
+Đưa model của mình lên & \menu{Thêm model} $\to$ \btn{Đăng ký} & dưới 1 phút & không cần\\
+Nén baseline & \menu{Tạo biến thể} $\to$ \btn{Tạo} & 5 phút tới 2 giờ & \textasciitilde\$1/giờ\\
+Thay model Triton đang gắn & \menu{Đưa lên Triton} $\to$ \btn{Đưa lên} & 10–30 phút & \textasciitilde\$1/giờ\\
+Đo tốc độ và độ chính xác & \menu{Đo hiệu năng} $\to$ \btn{Đo} & khoảng 30 phút & \textasciitilde\$1/lần\\
+Gọi thử model & \menu{Triton} $\to$ \btn{Bật Triton} & khoảng 10 phút & \textasciitilde\$1/giờ tới khi tắt\\\bottomrule
+\end{tabularx}
+
+\begin{tip}\textbf{Đường ngắn nhất:} thêm model rồi bấm \btn{Đo} luôn. Bước Đo tự build engine, bật Triton, đo, ghi kết quả rồi tắt GPU.\end{tip}
+
+\section{Làm từng việc}
+\subsection{Thêm model của bạn}\label{sec:add}
+Chuẩn bị hai file:
+\begin{itemize}
+\item \code{model.onnx}, tối đa 300 MB. Đầu vào \code{float32}, dạng \code{[-1, 3, 32, 32]}, ảnh đã chuẩn hoá.
+\item \code{meta.yaml}, mô tả model. Mẫu tối thiểu:
+\end{itemize}
+\begin{cmd}\begin{sh}
+model_version_id: resnet18-cua-toi-fp32-v1   # tên riêng, chưa ai dùng
+variant: baseline                            # baseline | distilled | pruned | ...
+target_precision: FP32                       # FP32 | FP16 | INT8, phải khớp file ONNX
+artifact_format: onnx
+input:  {name: input,  shape: [-1, 3, 32, 32], dtype: float32}
+output: {name: logits, shape: [-1, 10],        dtype: float32}
+num_classes: 10
+offline_top1_accuracy: 0.9485                # bạn tự đo trên tập test, dạng 0–1
+dataset: {name: CIFAR-10, calibration_source: training subset only}
+\end{sh}\end{cmd}
+Mở thẻ \menu{Thêm model}, bấm \btn{Chọn file}, chọn hai file, bấm \btn{Đăng ký}.
+\begin{expect}bảng \menu{Model versions} có thêm một dòng mang tên bạn đặt. File sai thì Portal nói rõ thiếu gì và không đăng ký.\end{expect}
+\begin{care}Precision phải có thật trong file: FP16 cần tensor FP16, INT8 cần node QuantizeLinear/DequantizeLinear. Đặt nhãn INT8 cho file FP32 sẽ bị từ chối.\end{care}
+
+\subsection{Nén baseline}
+Thẻ \menu{Tạo biến thể}: chọn kiểu, bấm \btn{Tạo}. Hệ thống tự bật GPU, tạo model, đo lại Top-1, rồi đăng ký.
+
+\begin{tabularx}{\textwidth}{@{}P{30mm}P{46mm}L@{}}\toprule
+Kiểu & Thời gian (kể cả bật GPU) & Gồm những gì\\\midrule
+FP16 & khoảng 5 phút & đổi file, build thử, đo Top-1\\
+INT8 & khoảng 10 phút & thử 3 cách calibration\\
+Pruning & khoảng 10 phút & cắt kênh, train 60 epoch\\
+Distillation & khoảng 2 giờ & train thầy ResNet-50, rồi train trò\\\bottomrule
+\end{tabularx}
+\begin{expect}run có dấu ✓ xanh trong \menu{Lịch sử}, và có version mới trong bảng. Model nào sau khi build bị lệch Top-1 quá 0,5 điểm \% thì không được đăng ký.\end{expect}
+\vi{Kiểu đã có rồi thì mờ đi. Muốn làm lại với cấu hình khác, xem mục \ref{sec:change}.}
+
+\subsection{Đo hiệu năng và đọc kết quả}
+\begin{enumerate}
+\item Thẻ \menu{Đo hiệu năng}: chọn version, bấm \btn{Đo}. Các lượt đo xếp hàng chạy lần lượt.
+\item Theo dõi ở \menu{Luồng triển khai}: Chuẩn bị $\to$ Build engine $\to$ Bật Triton $\to$ Đo $\to$ Tắt GPU. Có thể đóng trình duyệt, việc vẫn chạy.
+\item Xong thì xem bảng \menu{Model versions} và mục \menu{Kết quả}.
+\end{enumerate}
+\begin{figure}[h]\centering\includegraphics[width=\textwidth]{img/versions.png}
+\caption{Bảng \emph{Model versions}. Dòng ``mốc'' là baseline; các dòng khác so với nó.}\end{figure}
+
+\begin{tabularx}{\textwidth}{@{}P{34mm}L@{}}\toprule
+Cột & Nghĩa\\\midrule
+Top-1 & Tỉ lệ đoán đúng trên 10.000 ảnh test. Số nhỏ bên dưới là chênh lệch với mốc\\
+Ảnh/s tối đa & Cấu hình nhanh nhất trong 12 cấu hình. \code{×7,7} là nhanh gấp 7,7 lần mốc\\
+p95 · c1 & Độ trễ khi một người gọi, mỗi lần một ảnh\\
+VRAM & Bộ nhớ GPU lớn nhất trong lúc đo\\
+Smoke & ✓ nghĩa là Triton trả lời đúng như lúc đo ngoài Triton\\\bottomrule
+\end{tabularx}
+
+\begin{figure}[h]\centering\includegraphics[width=\textwidth]{img/charts.png}
+\caption{Mục \emph{Kết quả}: mỗi version giữ một màu trên mọi biểu đồ.}\end{figure}
+
+\subsection{Gọi thử model}
+\label{sec:call}
+Thẻ \menu{Triton} $\to$ \btn{Bật Triton}, chờ trạng thái \emph{Đang phục vụ}. Triton chỉ mở trong cluster, nên máy gọi cần quyền vào cluster (hỏi Tuấn):
+\begin{cmd}\begin{sh}
+kubectl -n serving port-forward svc/triton 8000:8000 &
+pip install tritonclient numpy pillow
+python3 docs/report/examples/predict.py anh.png
+\end{sh}\end{cmd}
+\begin{expect}lệnh in ra tên lớp và độ tin cậy, ví dụ \code{cat 97.3 \%}.\end{expect}
+\begin{care}Xong nhớ bấm \btn{Tắt Triton}. Triton bật là GPU tính tiền, khoảng \$1 mỗi giờ.\end{care}
+
+\section{Làm bằng dòng lệnh}
+Mọi nút trên trang đều có lệnh tương ứng. Chỉ cần Python 3.9 trở lên và tài khoản MLflow, không cần quyền AWS.
+\begin{cmd}\begin{sh}
+curl -fsSLO https://portal.3-39-32-158.sslip.io/apollo.py
+python3 apollo.py login            # nhập tài khoản MLflow
+python3 apollo.py status           # Triton, GPU, việc đang chạy, chi phí mỗi giờ
+python3 apollo.py versions         # các version và số đo
+python3 apollo.py compress int8    # tạo bản INT8
+python3 apollo.py benchmark 4 --watch   # đo version 4, đợi tới khi xong
+python3 apollo.py log              # log của lần chạy gần nhất
+python3 apollo.py on               # bật Triton;  off để tắt
+\end{sh}\end{cmd}
+Lệnh nào tốn tiền đều hỏi lại. Trong script thì thêm \code{-{}-yes}. Lệnh đọc nào cũng có \code{-{}-json}.
+
+\section{Khi gặp trục trặc}
+\begin{tabularx}{\textwidth}{@{}P{48mm}P{46mm}L@{}}\toprule
+Thấy gì & Vì sao & Làm gì\\\midrule
+Nút bị mờ & Rê chuột lên nút để xem lý do & Thường là đang có việc cùng loại chạy; chờ xong\\
+``GitHub token: hết hạn'' & Token của Portal có hạn dùng & Quản trị viên đổi ở \menu{Dev} $\to$ \menu{GitHub token}\\
+``chờ node GPU L4'' quá 10 phút & AWS tạm hết máy L4 & Cứ để đó, hệ thống tự thử lại\\
+Đăng ký bị từ chối & \code{meta.yaml} thiếu trường, hoặc precision không khớp file & Sửa theo dòng chữ đỏ rồi gửi lại\\
+Run đỏ ở Smoke test & Triton trả kết quả khác lúc bạn tự đo & Kiểm tra chuẩn hoá ảnh và \code{offline\_top1\_accuracy}\\
+Đã sửa model mà kết quả vẫn cũ & Trùng \code{model\_version\_id}: image cũ được dùng lại & Đặt id mới, ví dụ đổi \code{v1} thành \code{v2}\\
+Lỗi khác & & Mở run trong \menu{Lịch sử}, gửi link và log cho Tuấn\\\bottomrule
+\end{tabularx}
+
+\clearpage
+% =====================================================================
+\part*{Phần C. Cài đặt và phát triển}\addcontentsline{toc}{part}{Phần C. Cài đặt và phát triển}
+\section{Bên trong có gì}
+\begin{figure}[h]\centering
+\begin{tikzpicture}[node distance=6mm and 10mm]
+\node[hot](p){\faWindowMaximize\ \textbf{Portal}\\\vi{web + CLI}};
+\node[box,right=14mm of p](ga){\faGithub\ \textbf{GitHub Actions}\\\vi{release, benchmark,}\\\vi{compress, serve}};
+\node[box,right=14mm of ga](go){\faCodeBranch\ \textbf{Repo GitOps}\\\vi{model nào, bật hay tắt}};
+\node[box,right=14mm of go](ar){\faSync\ \textbf{Argo CD}\\\vi{làm cluster khớp Git}};
+\node[box,below=13mm of ga](jb){\faCogs\ \textbf{Job trên GPU L4}\\\vi{nén, build TensorRT}};
+\node[box,below=13mm of go](bj){\faTachometer*\ \textbf{Job đo}\\\vi{máy loadgen riêng}};
+\node[hot,below=13mm of ar](tr){\faServer\ \textbf{Triton}\\\vi{GPU L4}};
+\node[box,below=13mm of p](ml){\faDatabase\ \textbf{MLflow}\\\vi{Postgres + S3}};
+\draw[go](p)--node[lab,above]{bấm}(ga);\draw[go](ga)--node[lab,above]{ghi tag}(go);\draw[go](go)--(ar);
+\draw[go](ar)--(tr);\draw[go](ga)--(jb);\draw[go](ga.south east)--(bj.north west);
+\draw[go](bj)--node[lab,above]{gửi ảnh}(tr);\draw[go](jb)--(ml);\draw[go](ml)--(p);
+\draw[go](bj.south)--++(0,-5mm)-|node[lab,pos=.25,below]{số đo}(ml.south);
+\end{tikzpicture}
+\caption{Các thành phần. Tất cả trừ GitHub chạy trên một cluster EKS ở Seoul (ap-northeast-2).}
+\end{figure}
+\begin{itemize}
+\item \textbf{Không ai sửa cluster bằng tay.} Muốn đổi gì thì đổi trong Git, Argo CD tự áp dụng sau khoảng 3 phút.
+\item \textbf{Không có khoá AWS nào trong GitHub.} GitHub Actions đăng nhập AWS bằng OIDC, chỉ từ nhánh \code{main}.
+\item \textbf{Grafana} cho xem số đo GPU, Triton và log. Job đo cũng lấy GPU \% và VRAM từ nguồn này.
+\end{itemize}
+
+\section{Dựng từ đầu}
+\begin{care}Cluster hiện tại đang chạy, người dùng không cần làm phần này. Chỉ làm khi dựng một bản mới trên tài khoản AWS khác. Chi phí nền khoảng \$5/ngày, chưa tính GPU.\end{care}
+\textbf{Cần có:} tài khoản AWS được dùng máy G (tối thiểu 4 vCPU, nên xin 8), AWS CLI $\geq$ 2.32, Terraform $\geq$ 1.10, \code{kubectl}, \code{helm}, \code{gh}. Hai repo: \code{AIO-MLOPS-Apollo} và \code{AIO-MLOPS-Apollo-gitops} (riêng tư).
+
+\subsection*{Bước 1. Kiểm tra tài khoản}
+\begin{cmd}\begin{sh}
+git clone https://github.com/YouttyLe-DSAI/AIO-MLOPS-Apollo && cd AIO-MLOPS-Apollo
+aws login --region ap-northeast-2
+infra/scripts/preflight.sh          # chỉ đọc: quyền, hạn mức GPU, vùng nào có L4
+\end{sh}\end{cmd}
+\begin{expect}\code{g6.xlarge offered in AZs} có tên vùng, và hạn mức \code{G/VT on-demand} từ 4 trở lên.\end{expect}
+
+\subsection*{Bước 2. Sửa các giá trị của riêng bạn}
+\begin{tabularx}{\textwidth}{@{}P{62mm}L@{}}\toprule
+File & Sửa\\\midrule
+\code{foundation/terraform.tfvars} & vùng AWS, các AZ có L4, \code{github\_repository\_ids}, ngân sách\\
+\code{foundation/secrets.auto.tfvars} & email nhận cảnh báo chi phí. File này không vào Git\\
+Repo GitOps, thư mục \code{envs/dev} & số tài khoản AWS trong địa chỉ image, và tên miền \code{*.sslip.io} theo IP mới (có sau bước 3)\\
+\code{infra/scripts/teardown.sh} & số tài khoản AWS\\\bottomrule
+\end{tabularx}
+\vi{\code{foundation} và \code{platform} nằm trong \code{infra/terraform/environments/dev/}.}
+
+\subsection*{Bước 3. Tạo hạ tầng (khoảng 30 phút)}
+\begin{cmd}\begin{sh}
+cd infra/terraform
+# nơi lưu state, làm một lần
+terraform -chdir=bootstrap init && terraform -chdir=bootstrap apply
+terraform -chdir=bootstrap output -raw backend_hcl > backend.hcl
+# mạng, EKS, máy GPU, kho image, quyền
+E=environments/dev
+cp $E/foundation/secrets.auto.tfvars.example $E/foundation/secrets.auto.tfvars   # rồi điền email
+terraform -chdir=$E/foundation init -backend-config=../../../backend.hcl
+terraform -chdir=$E/foundation plan -out=tfplan      # đọc kỹ trước khi apply
+terraform -chdir=$E/foundation apply tfplan
+$(terraform -chdir=$E/foundation output -raw kubeconfig_command)
+# Argo CD, HTTPS, tự bật/tắt máy
+terraform -chdir=$E/platform init -backend-config=../../../backend.hcl
+GITHUB_TOKEN=$(gh auth token) terraform -chdir=$E/platform apply
+\end{sh}\end{cmd}
+Argo CD tự cài MLflow, Triton, Grafana và Portal từ repo GitOps.
+\begin{expect}\code{kubectl get nodes} có 2 máy \code{system}, và \code{kubectl -n argocd get applications} đều \code{Synced}, \code{Healthy}.\end{expect}
+
+\subsection*{Bước 4. Nối GitHub với cluster}
+\begin{cmd}\begin{sh}
+R=YouttyLe-DSAI/AIO-MLOPS-Apollo
+gh variable set AWS_RELEASE_ROLE_ARN -R $R \
+  -b "$(terraform -chdir=$E/foundation output -raw github_release_role_arn)"
+# khoá để GitHub Actions ghi vào repo GitOps
+ssh-keygen -t ed25519 -N '' -f gitops_key
+gh repo deploy-key add gitops_key.pub -R $R-gitops -t github-actions-release --allow-write
+gh secret set GITOPS_DEPLOY_KEY -R $R < gitops_key && rm gitops_key gitops_key.pub
+\end{sh}\end{cmd}
+
+\subsection*{Bước 5. Tạo người dùng và token cho Portal}
+\begin{cmd}\begin{sh}
+cd ../..
+infra/scripts/mlflow-create-user.sh tuan hoang manh nam     # mật khẩu lưu trong Secret, không in ra
+\end{sh}\end{cmd}
+Tạo token GitHub loại fine-grained, chỉ chọn repo Apollo, quyền \emph{Actions: Read and write}. Lần đầu lưu vào cluster theo \code{portal/README.md}; từ lần sau dán vào Portal, \menu{Dev} $\to$ \menu{GitHub token}.
+
+\subsection*{Bước 6. Thử cả vòng}
+Đăng ký một model (mục \ref{sec:add}), rồi bấm \btn{Đo}.
+\begin{expect}run xanh, version có số ảnh/s và dấu ✓ ở cột Smoke test, và GPU về 0 máy sau khoảng 10 phút.\end{expect}
+
+\section{Sửa và thêm tính năng}
+\subsection{Đưa code lên}
+\begin{cmd}\begin{sh}
+git fetch origin && git switch -c feat/ten-viec origin/main
+# sửa code, chạy test ở bảng dưới, rồi commit
+git push -u origin HEAD && gh pr create
+\end{sh}\end{cmd}
+CI xanh và có người duyệt thì merge. Sau khi merge vào \code{main}:
+
+\begin{tabularx}{\textwidth}{@{}P{44mm}LL@{}}\toprule
+Thư mục & Điều gì xảy ra & Thử trên máy bạn\\\midrule
+\code{portal/} & Tự build và deploy, khoảng 5 phút & \code{cd portal}, rồi \code{uv run -{}-with-requirements requirements.txt -{}-with pytest python -m pytest -q tests}\\
+\code{src/compression/} & Dùng ngay ở lần Tạo biến thể sau & \code{pytest -q tests/test\_compression.py}\\
+\code{infra/release}, \code{infra/benchmark} & Dùng ngay ở lần Release hoặc Đo sau & \code{bash -n} và \code{python3 -m py\_compile}\\
+\code{infra/terraform/} & \textbf{Không} tự chạy: phải plan rồi apply & \code{terraform fmt -check -recursive}\\
+\code{docs/report/} & Tự build lại hai file PDF & xem \code{docs/report/README.md}\\\bottomrule
+\end{tabularx}
+
+\subsection{Train lại baseline}
+\begin{cmd}\begin{sh}
+python3 -m venv .venv && source .venv/bin/activate      # Python 3.12, GPU NVIDIA có CUDA 12.4
+pip install -r requirements-training.txt
+bash scripts/train.sh --config configs/baseline.yaml    # 100 epoch, 24 phút trên H100
+\end{sh}\end{cmd}
+
+\subsection{Thử cấu hình nén khác}
+\label{sec:change}
+Sửa \code{configs/compression.yaml}, ví dụ cắt ít kênh hơn:
+\begin{cmd}\begin{sh}
+pruned:
+  model_version_id: resnet18-pruned-fp32-v2   # bắt buộc đổi id, id cũ sẽ bị bỏ qua
+  ratio: 0.3                                  # cũ: 0.5
+\end{sh}\end{cmd}
+Merge vào \code{main}, rồi chạy \code{python3 apollo.py compress pruned}.
+\vi{Nút trên web mờ khi đã có một bản pruning, nên lần này chạy bằng lệnh.}
+
+\section{Chi phí và dọn dẹp}
+\begin{tabularx}{\textwidth}{@{}LP{44mm}L@{}}\toprule
+Khoản & Giá & Khi nào tính\\\midrule
+Phần nền (EKS, 2 máy hệ thống, mạng, ổ đĩa) & khoảng \$5/ngày & luôn luôn\\
+GPU L4 (g6.xlarge) & \$0,99/giờ & khi nén, build, đo hoặc bật Triton\\
+Máy gửi tải (c6i.2xlarge) & khoảng \$0,38/giờ & khi đo\\\bottomrule
+\end{tabularx}
+
+Ngân sách đặt ở \$300/tháng, xem ngay trên Portal, mục \menu{Chi phí}. Khi không cần nữa:
+\begin{cmd}\begin{sh}
+infra/scripts/teardown.sh backup     # sao lưu MLflow trước
+infra/scripts/teardown.sh destroy    # xoá toàn bộ, phải gõ tên cluster để xác nhận
+infra/scripts/teardown.sh verify     # kiểm tra không còn gì tính tiền
+\end{sh}\end{cmd}
+\begin{care}\code{destroy} không hoàn tác được. Chỉ chạy sau khi nghiệm thu và đã báo cả nhóm.\end{care}
+
+\clearpage
+\appendix
+\section{Đối chiếu điều kiện nghiệm thu}
+\begin{tabularx}{\textwidth}{@{}P{6mm}LP{78mm}@{}}\toprule
+& Điều kiện (Charter, mục 9) & Bằng chứng\\\midrule
+\yes & Có kết quả cho FP32, FP16, INT8, distillation, pruning & Bảng 1; 5 version trên MLflow\\
+\yes & Kiểm tra chất lượng trước khi đo tốc độ & Smoke test 10.000 ảnh, mục 3\\
+\yes & Có chạy nháp, ít nhất 3 lần đo, ghi rõ điều kiện & \code{benchmarks/*/metadata.json}\\
+\yes & Calibration không lấy từ tập test & \code{calibration.json}: \calImages{} ảnh train, \calOverlap{} trùng validation\\
+\yes & Pruning có bằng chứng kiến trúc nhỏ hơn & \code{pruning.json}: tham số $-$\pruneCut{} \%\\
+\yes & Số liệu có đơn vị, dữ liệu gốc, truy vết được & Phụ lục B\\
+\half & Người khác chạy lại được theo hướng dẫn & Có hướng dẫn (Phần C). \textbf{Chưa có} biên bản một người ngoài chạy lại\\
+\yes & Có report và slides & Tài liệu này và \code{slides.tex}\\\bottomrule
+\end{tabularx}
+
+\textbf{Khác kế hoạch ban đầu:} dùng CIFAR-10 thay CIFAR-100; baseline là ResNet-18 thay vì ResNet-50 (ResNet-50 làm thầy cho distillation); đo trên L4 của AWS thay vì RTX 4090; làm thêm Portal, GitOps và tự bật tắt GPU.
+
+\section{Truy vết số liệu}
+Mọi số trong tài liệu do \code{docs/report/build\_data.py} đọc từ \code{benchmarks/}. Log gốc của từng lần đo nằm trong MLflow, experiment \code{benchmark}.
+
+{\small\begin{tabularx}{\textwidth}{@{}P{25mm}P{14mm}L@{}}\toprule
+Model & Version & Thư mục trong \code{benchmarks/}\\\midrule
+Baseline FP32 & v2 & \code{\baseRun}\\ FP16 & v3 & \code{\halfRun}\\ INT8 & v4 & \code{\intRun}\\
+Pruning & v5 & \code{\pruneRun}\\ Distillation & v6 & \code{\distRun}\\\bottomrule
+\end{tabularx}}
+
+\section{Phiên bản phần mềm}
+{\small\begin{tabularx}{\textwidth}{@{}P{32mm}LP{32mm}L@{}}\toprule
+Triton & 2.73.0 (26.09) & PyTorch & 2.5.1\\
+TensorRT & 26.09 (11.3) & ONNX / ONNX Runtime & 1.17.0 / 1.20.1\\
+GPU & NVIDIA L4 (g6.xlarge) & torch-pruning & 1.6.1\\
+Kubernetes (EKS) & 1.36 & MLflow & 3.16.0\\\bottomrule
+\end{tabularx}}
+\end{document}
