@@ -1,0 +1,69 @@
+model_version_id: resnet18-pruned-fp32-v1
+variant: pruned
+target_precision: FP32
+artifact_format: onnx
+input:
+  name: input
+  shape:
+  - -1
+  - 3
+  - 32
+  - 32
+  dtype: float32
+output:
+  name: logits
+  shape:
+  - -1
+  - 10
+  dtype: float32
+num_classes: 10
+offline_top1_accuracy: 0.9399
+preprocessing:
+  color: RGB
+  layout: NCHW
+  scale: uint8 / 255
+  mean:
+  - 0.4914
+  - 0.4822
+  - 0.4465
+  std:
+  - 0.247
+  - 0.2435
+  - 0.2616
+  input_already_normalized: true
+class_order:
+- airplane
+- automobile
+- bird
+- cat
+- deer
+- dog
+- frog
+- horse
+- ship
+- truck
+dataset:
+  name: CIFAR-10
+  seed: 42
+  counts:
+    train: 45000
+    validation: 5000
+    calibration: 1000
+    test: 10000
+  manifest_sha256: a79611d82025a4da4c159dbbbb5a7670b0099575dbb47929c3f676cbb2a313ce
+  calibration_source: training subset only
+compression:
+  method: structured channel pruning, then fine-tuning
+  ratio: 0.5
+  params: 2797610
+  baseline_params: 11173962
+  macs: 140196362
+  baseline_macs: 557216778
+  onnx_mib: 10.67
+  tensorrt_top1: 0.9399
+source:
+  created_by: apollo-pipeline
+  training_run: b6dcc2da2def4383936039bece32be8e
+  baseline: resnet18-baseline-fp32-v1
+  git_commit: cb5607a4815159d29082f8269f0674a07364ffd2
+  onnx_sha256: 71d5e3e0c117d924d608082bfe6f38eb3aa3312b2b1c4d9fae9bf8d3544465f7

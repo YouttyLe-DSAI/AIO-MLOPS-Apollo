@@ -334,7 +334,7 @@ def cmd_power(a) -> None:
 
 def cmd_compress(a) -> None:
     send(a, "/api/compress", {"variant": a.variant},
-         f"Tạo {a.variant} từ baseline và đăng ký vào MLflow? Chạy trên GPU L4, khoảng $1/giờ (distilled và all mất vài giờ).",
+         f"Tạo {a.variant} từ baseline và đăng ký vào MLflow? Chạy trên GPU L4, khoảng $1/giờ (distilled và all mất khoảng 2 giờ).",
          lambda r: r["workflow"] == "compress" and r["action"] == a.variant)
 
 

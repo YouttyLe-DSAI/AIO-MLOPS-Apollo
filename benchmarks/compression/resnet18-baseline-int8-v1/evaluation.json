@@ -1,0 +1,23 @@
+{
+  "model_version_id": "resnet18-baseline-int8-v1",
+  "precision": "INT8",
+  "top1_onnx": 0.9479,
+  "top1_tensorrt": 0.9478,
+  "agreement": 0.9999,
+  "baseline_top1": 0.9485,
+  "per_class": {
+    "airplane": 0.955,
+    "automobile": 0.975,
+    "bird": 0.914,
+    "cat": 0.89,
+    "deer": 0.961,
+    "dog": 0.917,
+    "frog": 0.977,
+    "horse": 0.964,
+    "ship": 0.958,
+    "truck": 0.968
+  },
+  "onnx_bytes": 11256144,
+  "engine_bytes": 11470364,
+  "gpu": "NVIDIA L4"
+}

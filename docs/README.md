@@ -8,3 +8,4 @@ Hạ tầng AWS có tài liệu riêng ở [`infra/terraform/README.md`](../infr
 | --- | --- |
 | [`platform-workflow.md`](platform-workflow.md) | Luồng nền tảng: đăng ký Model version, release, benchmark, monitoring |
 | [`handoff-checklist.md`](handoff-checklist.md) | Đối chiếu với Project Handbook, việc còn lại, cách tự kiểm tra từng phần |
+| [`report/`](report/README.md) | Report và slides (LaTeX): kết quả, hướng dẫn người dùng, cài đặt và phát triển |

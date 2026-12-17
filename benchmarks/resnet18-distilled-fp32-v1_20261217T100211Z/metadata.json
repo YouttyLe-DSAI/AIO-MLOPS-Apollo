@@ -1,0 +1,1017 @@
+{
+  "schema_version": 1,
+  "run_id": "resnet18-distilled-fp32-v1_20261217T100211Z",
+  "status": "completed",
+  "started_at": "2026-12-17T10:02:11.538+00:00",
+  "ended_at": "2026-12-17T10:20:22.577+00:00",
+  "benchmark_started_at": "2026-12-17T10:05:13.684+00:00",
+  "benchmark_ended_at": "2026-12-17T10:19:52.090+00:00",
+  "model_version": {
+    "model_version_id": "resnet18-distilled-fp32-v1",
+    "variant": "distilled",
+    "target_precision": "FP32",
+    "artifact_format": "onnx",
+    "registered_model": "resnet18-cifar10",
+    "registered_model_version": "6",
+    "mlflow_run_id": "8b059e290caa4c5d8b1ca6a50e29bb11",
+    "meta": {
+      "model_version_id": "resnet18-distilled-fp32-v1",
+      "variant": "distilled",
+      "target_precision": "FP32",
+      "artifact_format": "onnx",
+      "input.name": "input",
+      "input.shape": "[-1, 3, 32, 32]",
+      "input.dtype": "float32",
+      "output.name": "logits",
+      "output.shape": "[-1, 10]",
+      "output.dtype": "float32",
+      "num_classes": "10",
+      "offline_top1_accuracy": "0.9501",
+      "preprocessing.color": "RGB",
+      "preprocessing.layout": "NCHW",
+      "preprocessing.scale": "uint8 / 255",
+      "preprocessing.mean": "[0.4914, 0.4822, 0.4465]",
+      "preprocessing.std": "[0.247, 0.2435, 0.2616]",
+      "preprocessing.input_already_normalized": "True",
+      "class_order": "[\"airplane\", \"automobile\", \"bird\", \"cat\", \"deer\", \"dog\", \"frog\", \"horse\", \"ship\", \"truck\"]",
+      "dataset.name": "CIFAR-10",
+      "dataset.seed": "42",
+      "dataset.counts.train": "45000",
+      "dataset.counts.validation": "5000",
+      "dataset.counts.calibration": "1000",
+      "dataset.counts.test": "10000",
+      "dataset.manifest_sha256": "a79611d82025a4da4c159dbbbb5a7670b0099575dbb47929c3f676cbb2a313ce",
+      "dataset.calibration_source": "training subset only",
+      "compression.method": "knowledge distillation from a ResNet-50 teacher",
+      "compression.teacher": "resnet50",
+      "compression.teacher_run": "444695c20cc14a8ea61caad64e5eb14e",
+      "compression.teacher_top1": "0.9438",
+      "compression.temperature": "4.0",
+      "compression.alpha": "0.9",
+      "compression.params": "11173962",
+      "compression.baseline_params": "11173962",
+      "compression.macs": "557216778",
+      "compression.baseline_macs": "557216778",
+      "compression.onnx_mib": "42.62",
+      "compression.tensorrt_top1": "0.9501",
+      "source.created_by": "apollo-pipeline",
+      "source.training_run": "d5f4331c231b4ce1acb4d47377132796",
+      "source.baseline": "resnet18-baseline-fp32-v1",
+      "source.git_commit": "cb5607a4815159d29082f8269f0674a07364ffd2",
+      "source.onnx_sha256": "3492e77e1a0ed7d2e7ffa68ed1ec2a768245c8f6333916dfa242938affd07121"
+    }
+  },
+  "triton": {
+    "version": "2.73.0",
+    "runner": "eks",
+    "image": "669167565740.dkr.ecr.ap-northeast-2.amazonaws.com/resnet18-triton:resnet18-distilled-fp32-v1",
+    "url": "triton.serving.svc.cluster.local:8000",
+    "model_name": "cifar10_classifier",
+    "backend": "tensorrt",
+    "instance_kind": "KIND_GPU",
+    "instance_count": 1,
+    "max_batch_size": 32,
+    "dynamic_batching": true,
+    "server_metadata": {
+      "name": "triton",
+      "version": "2.73.0",
+      "extensions": [
+        "classification",
+        "sequence",
+        "model_repository",
+        "model_repository(unload_dependents)",
+        "schedule_policy",
+        "model_configuration",
+        "system_shared_memory",
+        "cuda_shared_memory",
+        "binary_tensor_data",
+        "parameters",
+        "statistics",
+        "trace",
+        "logging"
+      ]
+    },
+    "served_model_version_id": "resnet18-distilled-fp32-v1"
+  },
+  "hardware": {
+    "gpu": {
+      "modelName": "NVIDIA L4",
+      "hostname": "ip-10-42-3-152.ap-northeast-2.compute.internal",
+      "UUID": "GPU-c8346f0b-d34e-93d2-42a0-bf05d734ee31"
+    },
+    "client": {
+      "node": "ip-10-42-3-151.ap-northeast-2.compute.internal",
+      "cpus": 8,
+      "platform": "Linux-6.18.62-127.179.amzn2023.x86_64-x86_64-with-glibc2.39"
+    }
+  },
+  "benchmark": {
+    "perf_analyzer": "perf_analyzer",
+    "protocol": "http",
+    "url": "triton.serving.svc.cluster.local:8000",
+    "matrix": {
+      "concurrency": [
+        1,
+        2,
+        4,
+        8,
+        16,
+        32
+      ],
+      "batch_size": [
+        1,
+        8
+      ]
+    },
+    "measurement_interval_ms": 5000,
+    "stability_percentage": 10,
+    "max_trials": 10,
+    "perf_analyzer_args": [],
+    "warmup_runs": 1,
+    "repeats": 3,
+    "payload_images": 64,
+    "payload_file": "payload.json"
+  },
+  "config_file": "benchmark_config.yaml",
+  "config": {
+    "model_name": "cifar10_classifier",
+    "smoke_test": {
+      "tolerance_pp": 0.5,
+      "batch_size": 32
+    },
+    "benchmark": {
+      "protocol": "http",
+      "matrix": {
+        "concurrency": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32
+        ],
+        "batch_size": [
+          1,
+          8
+        ]
+      },
+      "measurement_interval_ms": 5000,
+      "stability_percentage": 10,
+      "max_trials": 10,
+      "perf_analyzer_args": [],
+      "warmup_runs": 1,
+      "repeats": 3,
+      "payload_images": 64
+    },
+    "runtime_metrics": {
+      "query_delay_s": 30,
+      "queries": {
+        "gpu_vram_peak_mib": "max(max_over_time(DCGM_FI_DEV_FB_USED_BYTES[$range])) / 1048576",
+        "gpu_util_mean_pct": "100 * max(avg_over_time(DCGM_FI_DEV_GPU_UTIL_RATIO[$range]))"
+      }
+    }
+  },
+  "passes": [
+    {
+      "kind": "warmup",
+      "concurrency": 1,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:05:13.689+00:00",
+      "ended_at": "2026-12-17T10:05:31.834+00:00",
+      "raw_csv": "raw/warmup/c1_b1_w1.csv",
+      "raw_stdout": "raw/warmup/c1_b1_w1.stdout.txt",
+      "client_mem_peak_mib": 397,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.04000953667646825,
+        "triton_compute_infer_ms": 0.8814018914408328
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:05:31.845+00:00",
+      "ended_at": "2026-12-17T10:05:49.989+00:00",
+      "raw_csv": "raw/c1_b1_r1.csv",
+      "raw_stdout": "raw/c1_b1_r1.stdout.txt",
+      "client_mem_peak_mib": 396,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.03995032553653243,
+        "triton_compute_infer_ms": 0.8802034402379231,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 62.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 1,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:05:49.998+00:00",
+      "ended_at": "2026-12-17T10:06:08.143+00:00",
+      "raw_csv": "raw/c1_b1_r2.csv",
+      "raw_stdout": "raw/c1_b1_r2.stdout.txt",
+      "client_mem_peak_mib": 397,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.03948389417312764,
+        "triton_compute_infer_ms": 0.8785562305171449,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 61.5
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 1,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:06:08.153+00:00",
+      "ended_at": "2026-12-17T10:06:26.298+00:00",
+      "raw_csv": "raw/c1_b1_r3.csv",
+      "raw_stdout": "raw/c1_b1_r3.stdout.txt",
+      "client_mem_peak_mib": 397,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.039842726396917154,
+        "triton_compute_infer_ms": 0.8803437700706487,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 61.0
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 1,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:06:26.310+00:00",
+      "ended_at": "2026-12-17T10:06:44.445+00:00",
+      "raw_csv": "raw/warmup/c1_b8_w1.csv",
+      "raw_stdout": "raw/warmup/c1_b8_w1.stdout.txt",
+      "client_mem_peak_mib": 377,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.042559189873417724,
+        "triton_compute_infer_ms": 1.122354329113924
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:06:44.456+00:00",
+      "ended_at": "2026-12-17T10:07:02.589+00:00",
+      "raw_csv": "raw/c1_b8_r1.csv",
+      "raw_stdout": "raw/c1_b8_r1.stdout.txt",
+      "client_mem_peak_mib": 375,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.04209667487684729,
+        "triton_compute_infer_ms": 1.1300683497536945,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 59.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 8,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:07:02.598+00:00",
+      "ended_at": "2026-12-17T10:07:20.731+00:00",
+      "raw_csv": "raw/c1_b8_r2.csv",
+      "raw_stdout": "raw/c1_b8_r2.stdout.txt",
+      "client_mem_peak_mib": 376,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.04246277029783761,
+        "triton_compute_infer_ms": 1.139059873521012,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 62.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 1,
+      "batch_size": 8,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:07:20.740+00:00",
+      "ended_at": "2026-12-17T10:07:38.876+00:00",
+      "raw_csv": "raw/c1_b8_r3.csv",
+      "raw_stdout": "raw/c1_b8_r3.stdout.txt",
+      "client_mem_peak_mib": 375,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.0407443639702132,
+        "triton_compute_infer_ms": 1.141592573701928,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 62.5
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 2,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:07:38.884+00:00",
+      "ended_at": "2026-12-17T10:07:57.076+00:00",
+      "raw_csv": "raw/warmup/c2_b1_w1.csv",
+      "raw_stdout": "raw/warmup/c2_b1_w1.stdout.txt",
+      "client_mem_peak_mib": 469,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.03838426015008659,
+        "triton_compute_infer_ms": 0.8647382624591111
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 2,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:07:57.085+00:00",
+      "ended_at": "2026-12-17T10:08:15.278+00:00",
+      "raw_csv": "raw/c2_b1_r1.csv",
+      "raw_stdout": "raw/c2_b1_r1.stdout.txt",
+      "client_mem_peak_mib": 470,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.037955965772521874,
+        "triton_compute_infer_ms": 0.8647383424670704,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 74.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 2,
+      "batch_size": 1,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:08:15.287+00:00",
+      "ended_at": "2026-12-17T10:08:33.479+00:00",
+      "raw_csv": "raw/c2_b1_r2.csv",
+      "raw_stdout": "raw/c2_b1_r2.stdout.txt",
+      "client_mem_peak_mib": 469,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.03836085053158224,
+        "triton_compute_infer_ms": 0.8646737865011785,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 74.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 2,
+      "batch_size": 1,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:08:33.488+00:00",
+      "ended_at": "2026-12-17T10:08:51.682+00:00",
+      "raw_csv": "raw/c2_b1_r3.csv",
+      "raw_stdout": "raw/c2_b1_r3.stdout.txt",
+      "client_mem_peak_mib": 469,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.0386140823393613,
+        "triton_compute_infer_ms": 0.8647269141977684,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 2,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:08:51.690+00:00",
+      "ended_at": "2026-12-17T10:09:09.844+00:00",
+      "raw_csv": "raw/warmup/c2_b8_w1.csv",
+      "raw_stdout": "raw/warmup/c2_b8_w1.stdout.txt",
+      "client_mem_peak_mib": 408,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.03976930611014842,
+        "triton_compute_infer_ms": 1.3569845551118813
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 2,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:09:09.854+00:00",
+      "ended_at": "2026-12-17T10:09:28.006+00:00",
+      "raw_csv": "raw/c2_b8_r1.csv",
+      "raw_stdout": "raw/c2_b8_r1.stdout.txt",
+      "client_mem_peak_mib": 408,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.0398159425765017,
+        "triton_compute_infer_ms": 1.35987941065357,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 2,
+      "batch_size": 8,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:09:28.015+00:00",
+      "ended_at": "2026-12-17T10:09:46.169+00:00",
+      "raw_csv": "raw/c2_b8_r2.csv",
+      "raw_stdout": "raw/c2_b8_r2.stdout.txt",
+      "client_mem_peak_mib": 407,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.03985150090964221,
+        "triton_compute_infer_ms": 1.3652350667070952,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 2,
+      "batch_size": 8,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:09:46.179+00:00",
+      "ended_at": "2026-12-17T10:10:04.331+00:00",
+      "raw_csv": "raw/c2_b8_r3.csv",
+      "raw_stdout": "raw/c2_b8_r3.stdout.txt",
+      "client_mem_peak_mib": 408,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.04071687386294724,
+        "triton_compute_infer_ms": 1.3645036385688294,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 4,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:10:04.341+00:00",
+      "ended_at": "2026-12-17T10:10:22.571+00:00",
+      "raw_csv": "raw/warmup/c4_b1_w1.csv",
+      "raw_stdout": "raw/warmup/c4_b1_w1.stdout.txt",
+      "client_mem_peak_mib": 533,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.44705220146164093,
+        "triton_compute_infer_ms": 0.8675671598804766
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 4,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:10:22.581+00:00",
+      "ended_at": "2026-12-17T10:10:40.810+00:00",
+      "raw_csv": "raw/c4_b1_r1.csv",
+      "raw_stdout": "raw/c4_b1_r1.stdout.txt",
+      "client_mem_peak_mib": 533,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.4503932442651878,
+        "triton_compute_infer_ms": 0.8674393748424503,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 4,
+      "batch_size": 1,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:10:40.819+00:00",
+      "ended_at": "2026-12-17T10:10:59.048+00:00",
+      "raw_csv": "raw/c4_b1_r2.csv",
+      "raw_stdout": "raw/c4_b1_r2.stdout.txt",
+      "client_mem_peak_mib": 533,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.45355467146714673,
+        "triton_compute_infer_ms": 0.8674006840684068,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 4,
+      "batch_size": 1,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:10:59.057+00:00",
+      "ended_at": "2026-12-17T10:11:17.282+00:00",
+      "raw_csv": "raw/c4_b1_r3.csv",
+      "raw_stdout": "raw/c4_b1_r3.stdout.txt",
+      "client_mem_peak_mib": 533,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.4505649495677233,
+        "triton_compute_infer_ms": 0.867411923631124,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 4,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:11:17.291+00:00",
+      "ended_at": "2026-12-17T10:11:35.453+00:00",
+      "raw_csv": "raw/warmup/c4_b8_w1.csv",
+      "raw_stdout": "raw/warmup/c4_b8_w1.stdout.txt",
+      "client_mem_peak_mib": 418,
+      "runtime_metrics": {
+        "triton_queue_ms": 1.019487363339486,
+        "triton_compute_infer_ms": 1.8569994320602015
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 4,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:11:35.463+00:00",
+      "ended_at": "2026-12-17T10:11:53.623+00:00",
+      "raw_csv": "raw/c4_b8_r1.csv",
+      "raw_stdout": "raw/c4_b8_r1.stdout.txt",
+      "client_mem_peak_mib": 418,
+      "runtime_metrics": {
+        "triton_queue_ms": 1.017424779390834,
+        "triton_compute_infer_ms": 1.8609329632792484,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 4,
+      "batch_size": 8,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:11:53.632+00:00",
+      "ended_at": "2026-12-17T10:12:11.792+00:00",
+      "raw_csv": "raw/c4_b8_r2.csv",
+      "raw_stdout": "raw/c4_b8_r2.stdout.txt",
+      "client_mem_peak_mib": 418,
+      "runtime_metrics": {
+        "triton_queue_ms": 1.0605447553941465,
+        "triton_compute_infer_ms": 1.8613975646229437,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 4,
+      "batch_size": 8,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:12:11.801+00:00",
+      "ended_at": "2026-12-17T10:12:29.974+00:00",
+      "raw_csv": "raw/c4_b8_r3.csv",
+      "raw_stdout": "raw/c4_b8_r3.stdout.txt",
+      "client_mem_peak_mib": 418,
+      "runtime_metrics": {
+        "triton_queue_ms": 1.02027128037516,
+        "triton_compute_infer_ms": 1.8593645019184313,
+        "gpu_vram_peak_mib": null,
+        "gpu_util_mean_pct": null
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 8,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:12:29.982+00:00",
+      "ended_at": "2026-12-17T10:12:48.397+00:00",
+      "raw_csv": "raw/warmup/c8_b1_w1.csv",
+      "raw_stdout": "raw/warmup/c8_b1_w1.stdout.txt",
+      "client_mem_peak_mib": 745,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.4625856186902874,
+        "triton_compute_infer_ms": 0.9499335667040575
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 8,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:12:48.405+00:00",
+      "ended_at": "2026-12-17T10:13:06.759+00:00",
+      "raw_csv": "raw/c8_b1_r1.csv",
+      "raw_stdout": "raw/c8_b1_r1.stdout.txt",
+      "client_mem_peak_mib": 739,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.47555208312948866,
+        "triton_compute_infer_ms": 0.9601652413847087,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 8,
+      "batch_size": 1,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:13:06.767+00:00",
+      "ended_at": "2026-12-17T10:13:25.121+00:00",
+      "raw_csv": "raw/c8_b1_r2.csv",
+      "raw_stdout": "raw/c8_b1_r2.stdout.txt",
+      "client_mem_peak_mib": 742,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.480110153256705,
+        "triton_compute_infer_ms": 0.9639418250058644,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 8,
+      "batch_size": 1,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:13:25.129+00:00",
+      "ended_at": "2026-12-17T10:13:43.487+00:00",
+      "raw_csv": "raw/c8_b1_r3.csv",
+      "raw_stdout": "raw/c8_b1_r3.stdout.txt",
+      "client_mem_peak_mib": 741,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.45591845024214966,
+        "triton_compute_infer_ms": 0.9567862638650211,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 8,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:13:43.495+00:00",
+      "ended_at": "2026-12-17T10:14:01.671+00:00",
+      "raw_csv": "raw/warmup/c8_b8_w1.csv",
+      "raw_stdout": "raw/warmup/c8_b8_w1.stdout.txt",
+      "client_mem_peak_mib": 449,
+      "runtime_metrics": {
+        "triton_queue_ms": 2.0642987765234353,
+        "triton_compute_infer_ms": 3.0442129558484545
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 8,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:14:01.679+00:00",
+      "ended_at": "2026-12-17T10:14:19.853+00:00",
+      "raw_csv": "raw/c8_b8_r1.csv",
+      "raw_stdout": "raw/c8_b8_r1.stdout.txt",
+      "client_mem_peak_mib": 445,
+      "runtime_metrics": {
+        "triton_queue_ms": 1.9126414064868142,
+        "triton_compute_infer_ms": 3.2762889966656563,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 8,
+      "batch_size": 8,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:14:19.862+00:00",
+      "ended_at": "2026-12-17T10:14:38.039+00:00",
+      "raw_csv": "raw/c8_b8_r2.csv",
+      "raw_stdout": "raw/c8_b8_r2.stdout.txt",
+      "client_mem_peak_mib": 447,
+      "runtime_metrics": {
+        "triton_queue_ms": 2.0934109745127434,
+        "triton_compute_infer_ms": 2.987950584707646,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 8,
+      "batch_size": 8,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:14:38.047+00:00",
+      "ended_at": "2026-12-17T10:14:56.227+00:00",
+      "raw_csv": "raw/c8_b8_r3.csv",
+      "raw_stdout": "raw/c8_b8_r3.stdout.txt",
+      "client_mem_peak_mib": 446,
+      "runtime_metrics": {
+        "triton_queue_ms": 1.9742458330844135,
+        "triton_compute_infer_ms": 3.2568425234482348,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 16,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:14:56.235+00:00",
+      "ended_at": "2026-12-17T10:15:14.849+00:00",
+      "raw_csv": "raw/warmup/c16_b1_w1.csv",
+      "raw_stdout": "raw/warmup/c16_b1_w1.stdout.txt",
+      "client_mem_peak_mib": 1038,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.6165873677762858,
+        "triton_compute_infer_ms": 1.1781741819209837
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 16,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:15:14.858+00:00",
+      "ended_at": "2026-12-17T10:15:33.483+00:00",
+      "raw_csv": "raw/c16_b1_r1.csv",
+      "raw_stdout": "raw/c16_b1_r1.stdout.txt",
+      "client_mem_peak_mib": 1031,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.5979501100339023,
+        "triton_compute_infer_ms": 1.2007008386367692,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 16,
+      "batch_size": 1,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:15:33.492+00:00",
+      "ended_at": "2026-12-17T10:15:52.091+00:00",
+      "raw_csv": "raw/c16_b1_r2.csv",
+      "raw_stdout": "raw/c16_b1_r2.stdout.txt",
+      "client_mem_peak_mib": 1028,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.6131835767343069,
+        "triton_compute_infer_ms": 1.2348883515534061,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 16,
+      "batch_size": 1,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:15:52.100+00:00",
+      "ended_at": "2026-12-17T10:16:10.694+00:00",
+      "raw_csv": "raw/c16_b1_r3.csv",
+      "raw_stdout": "raw/c16_b1_r3.stdout.txt",
+      "client_mem_peak_mib": 1026,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.6171085045040734,
+        "triton_compute_infer_ms": 1.215642497398045,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 16,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:16:10.702+00:00",
+      "ended_at": "2026-12-17T10:16:28.929+00:00",
+      "raw_csv": "raw/warmup/c16_b8_w1.csv",
+      "raw_stdout": "raw/warmup/c16_b8_w1.stdout.txt",
+      "client_mem_peak_mib": 465,
+      "runtime_metrics": {
+        "triton_queue_ms": 7.620145626586661,
+        "triton_compute_infer_ms": 4.175291945534272
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 16,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:16:28.937+00:00",
+      "ended_at": "2026-12-17T10:16:47.177+00:00",
+      "raw_csv": "raw/c16_b8_r1.csv",
+      "raw_stdout": "raw/c16_b8_r1.stdout.txt",
+      "client_mem_peak_mib": 464,
+      "runtime_metrics": {
+        "triton_queue_ms": 7.550757488644857,
+        "triton_compute_infer_ms": 4.159886333582476,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 16,
+      "batch_size": 8,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:16:47.186+00:00",
+      "ended_at": "2026-12-17T10:17:05.439+00:00",
+      "raw_csv": "raw/c16_b8_r2.csv",
+      "raw_stdout": "raw/c16_b8_r2.stdout.txt",
+      "client_mem_peak_mib": 465,
+      "runtime_metrics": {
+        "triton_queue_ms": 7.561346230896914,
+        "triton_compute_infer_ms": 4.141724686623547,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 16,
+      "batch_size": 8,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:17:05.448+00:00",
+      "ended_at": "2026-12-17T10:17:23.707+00:00",
+      "raw_csv": "raw/c16_b8_r3.csv",
+      "raw_stdout": "raw/c16_b8_r3.stdout.txt",
+      "client_mem_peak_mib": 466,
+      "runtime_metrics": {
+        "triton_queue_ms": 7.356510725462305,
+        "triton_compute_infer_ms": 4.116458036984352,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 32,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:17:23.716+00:00",
+      "ended_at": "2026-12-17T10:17:42.517+00:00",
+      "raw_csv": "raw/warmup/c32_b1_w1.csv",
+      "raw_stdout": "raw/warmup/c32_b1_w1.stdout.txt",
+      "client_mem_peak_mib": 1370,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.9843152381503558,
+        "triton_compute_infer_ms": 1.6903910444552843
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 32,
+      "batch_size": 1,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:17:42.525+00:00",
+      "ended_at": "2026-12-17T10:18:01.347+00:00",
+      "raw_csv": "raw/c32_b1_r1.csv",
+      "raw_stdout": "raw/c32_b1_r1.stdout.txt",
+      "client_mem_peak_mib": 1380,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.9844203929370804,
+        "triton_compute_infer_ms": 1.6725797811489678,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 32,
+      "batch_size": 1,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:18:01.355+00:00",
+      "ended_at": "2026-12-17T10:18:20.167+00:00",
+      "raw_csv": "raw/c32_b1_r2.csv",
+      "raw_stdout": "raw/c32_b1_r2.stdout.txt",
+      "client_mem_peak_mib": 1361,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.9764252171223659,
+        "triton_compute_infer_ms": 1.7265910827280098,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 32,
+      "batch_size": 1,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:18:20.175+00:00",
+      "ended_at": "2026-12-17T10:18:38.995+00:00",
+      "raw_csv": "raw/c32_b1_r3.csv",
+      "raw_stdout": "raw/c32_b1_r3.stdout.txt",
+      "client_mem_peak_mib": 1364,
+      "runtime_metrics": {
+        "triton_queue_ms": 0.993415164377861,
+        "triton_compute_infer_ms": 1.6802031543903453,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "warmup",
+      "concurrency": 32,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": null,
+      "started_at": "2026-12-17T10:18:39.003+00:00",
+      "ended_at": "2026-12-17T10:18:57.286+00:00",
+      "raw_csv": "raw/warmup/c32_b8_w1.csv",
+      "raw_stdout": "raw/warmup/c32_b8_w1.stdout.txt",
+      "client_mem_peak_mib": 490,
+      "runtime_metrics": {
+        "triton_queue_ms": 23.692964013210343,
+        "triton_compute_infer_ms": 4.108356906958205
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 32,
+      "batch_size": 8,
+      "index": 1,
+      "repeat": 1,
+      "started_at": "2026-12-17T10:18:57.294+00:00",
+      "ended_at": "2026-12-17T10:19:15.553+00:00",
+      "raw_csv": "raw/c32_b8_r1.csv",
+      "raw_stdout": "raw/c32_b8_r1.stdout.txt",
+      "client_mem_peak_mib": 489,
+      "runtime_metrics": {
+        "triton_queue_ms": 23.803082289293847,
+        "triton_compute_infer_ms": 4.112027676537585,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 32,
+      "batch_size": 8,
+      "index": 2,
+      "repeat": 2,
+      "started_at": "2026-12-17T10:19:15.563+00:00",
+      "ended_at": "2026-12-17T10:19:33.804+00:00",
+      "raw_csv": "raw/c32_b8_r2.csv",
+      "raw_stdout": "raw/c32_b8_r2.stdout.txt",
+      "client_mem_peak_mib": 489,
+      "runtime_metrics": {
+        "triton_queue_ms": 23.808883979475485,
+        "triton_compute_infer_ms": 4.113114139110604,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    },
+    {
+      "kind": "measure",
+      "concurrency": 32,
+      "batch_size": 8,
+      "index": 3,
+      "repeat": 3,
+      "started_at": "2026-12-17T10:19:33.811+00:00",
+      "ended_at": "2026-12-17T10:19:52.086+00:00",
+      "raw_csv": "raw/c32_b8_r3.csv",
+      "raw_stdout": "raw/c32_b8_r3.stdout.txt",
+      "client_mem_peak_mib": 490,
+      "runtime_metrics": {
+        "triton_queue_ms": 23.775446112722516,
+        "triton_compute_infer_ms": 4.113099982938065,
+        "gpu_vram_peak_mib": 350.0,
+        "gpu_util_mean_pct": 100.0
+      }
+    }
+  ],
+  "failed_points": []
+}

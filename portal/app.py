@@ -475,9 +475,9 @@ HISTORY_N = 8  # runs in the history table
 SERVE_RE = re.compile(r"^serve (?P<action>on|off)(?: \((?P<by>[^)]*)\))?$")
 SERVE_TITLE = {"on": "Bật Triton", "off": "Tắt Triton"}
 COMPRESS_RE = re.compile(r"^compress (?P<action>all|fp16|int8|pruned|distilled)(?: \((?P<by>[^)]*)\))?$")
-# What compress.yml builds from the baseline: name and time on the L4 (estimates until the first real runs)
-COMPRESS = {"fp16": ("FP16", "khoảng 10 phút"), "int8": ("INT8", "khoảng 15 phút"), "pruned": ("Pruning", "khoảng 30 phút"),
-            "distilled": ("Distillation", "2–3 giờ, gồm train teacher ResNet-50"), "all": ("Tất cả", "khoảng 3 giờ")}
+# What compress.yml builds from the baseline: name and time on the L4 (run of 2026-12-17, plus a few minutes to start the GPU)
+COMPRESS = {"fp16": ("FP16", "khoảng 5 phút"), "int8": ("INT8", "khoảng 10 phút"), "pruned": ("Pruning", "khoảng 10 phút"),
+            "distilled": ("Distillation", "khoảng 2 giờ, gồm train teacher ResNet-50"), "all": ("Tất cả", "khoảng 2 giờ")}
 TITLE_RE = re.compile(r"^(?P<wf>release|benchmark) (?P<model>\S+) v(?P<ver>\d+)(?: \((?P<by>[^)]*)\))?$")
 
 
@@ -1943,7 +1943,8 @@ def tradeoff_svg(pts: list[tuple[dict, float, float]], colors: dict[int, str], w
     ymax = min(100.0, math.ceil(max(a for _, a, _ in pts)) + 1)
     if ymax - ymin < 2:
         ymin = max(0.0, ymax - 2)
-    step = (ymax - ymin) / 4
+    ticks = round(ymax - ymin) if 2 < ymax - ymin <= 6 else 4  # whole percents while there are few of them
+    step = (ymax - ymin) / ticks
 
     def x(v: float) -> float:
         return left + v / xmax * (w - left - right)
@@ -1952,16 +1953,25 @@ def tradeoff_svg(pts: list[tuple[dict, float, float]], colors: dict[int, str], w
         return top + (1 - (v - ymin) / (ymax - ymin)) * (h - top - bottom)
 
     parts = []
-    for i in range(5):
+    for i in range(ticks + 1):
         val = ymin + step * i
         parts.append(f'<line class="gl{" base" if i == 0 else ""}" x1="{left}" x2="{w - right}" y1="{y(val):.1f}" y2="{y(val):.1f}"/>'
-                     f'<text class="yl" x="{left - 8}" y="{y(val) + 4:.1f}">{val:.{0 if step >= 1 else 1}f}%</text>')
+                     f'<text class="yl" x="{left - 8}" y="{y(val) + 4:.1f}">{val:.{0 if float(step).is_integer() else 1}f}%</text>')
+    for i in range(5):
         xv = xmax * i / 4
         parts.append(f'<text class="xl" x="{x(xv):.1f}" y="{h - bottom + 18}">{esc(short_k(xv))}</text>')
     parts.append(f'<text class="al" x="{(left + w - right) / 2:.0f}" y="{h - 4}">ảnh/s tối đa</text>')
+    dots = [(x(tp), y(a)) for _, a, tp in pts]
+    taken: list[tuple[float, float]] = []  # centres of the labels drawn so far
+
+    def free(lx: float, ly: float, own: tuple[float, float]) -> bool:
+        return (not any(abs(lx - ox) < 26 and abs(ly - oy) < 15 for ox, oy in taken)
+                and not any(abs(lx - ox) < 16 and abs(ly - oy) < 11 for ox, oy in dots if (ox, oy) != own))
     for mv, a, tp in sorted(pts, key=lambda p: p[0]["version"]):
         cx, cy, color = x(tp), y(a), colors.get(mv["version"], "var(--c1)")
-        anchor, dx = ("end", -10) if cx > w * 0.7 else ("start", 10)
+        sides = [("end", -10, -20), ("start", 10, 20)] if cx > w * 0.7 else [("start", 10, 20), ("end", -10, -20)]
+        anchor, dx, mid = next((s for s in sides if free(cx + s[2], cy, (cx, cy))), sides[0])
+        taken.append((cx + mid, cy))
         parts.append(f'<circle class="dot-pt" cx="{cx:.1f}" cy="{cy:.1f}" r="{5 if w >= 900 else 7}" style="--c:{color}">'
                      f'<title>{esc(short_label(mv))}: Top-1 {a:.2f}% · {tp:,.0f} ảnh/s</title></circle>'
                      f'<text class="pl" x="{cx + dx:.1f}" y="{cy + 4:.1f}" text-anchor="{anchor}">v{mv["version"]}</text>')

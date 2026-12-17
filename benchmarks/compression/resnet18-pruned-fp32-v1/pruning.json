@@ -1,0 +1,66 @@
+{
+  "tool": "torch-pruning 1.6.0",
+  "input": [
+    1,
+    3,
+    32,
+    32
+  ],
+  "ratio": 0.5,
+  "round_to": 8,
+  "before": {
+    "params": 11173962,
+    "macs": 557216778,
+    "channels": {
+      "conv1": 64,
+      "layer1.0.conv1": 64,
+      "layer1.0.conv2": 64,
+      "layer1.1.conv1": 64,
+      "layer1.1.conv2": 64,
+      "layer2.0.conv1": 128,
+      "layer2.0.conv2": 128,
+      "layer2.0.downsample.0": 128,
+      "layer2.1.conv1": 128,
+      "layer2.1.conv2": 128,
+      "layer3.0.conv1": 256,
+      "layer3.0.conv2": 256,
+      "layer3.0.downsample.0": 256,
+      "layer3.1.conv1": 256,
+      "layer3.1.conv2": 256,
+      "layer4.0.conv1": 512,
+      "layer4.0.conv2": 512,
+      "layer4.0.downsample.0": 512,
+      "layer4.1.conv1": 512,
+      "layer4.1.conv2": 512
+    }
+  },
+  "after": {
+    "params": 2797610,
+    "macs": 140196362,
+    "channels": {
+      "conv1": 32,
+      "layer1.0.conv1": 32,
+      "layer1.0.conv2": 32,
+      "layer1.1.conv1": 32,
+      "layer1.1.conv2": 32,
+      "layer2.0.conv1": 64,
+      "layer2.0.conv2": 64,
+      "layer2.0.downsample.0": 64,
+      "layer2.1.conv1": 64,
+      "layer2.1.conv2": 64,
+      "layer3.0.conv1": 128,
+      "layer3.0.conv2": 128,
+      "layer3.0.downsample.0": 128,
+      "layer3.1.conv1": 128,
+      "layer3.1.conv2": 128,
+      "layer4.0.conv1": 256,
+      "layer4.0.conv2": 256,
+      "layer4.0.downsample.0": 256,
+      "layer4.1.conv1": 256,
+      "layer4.1.conv2": 256
+    }
+  },
+  "params_removed": 0.7496313304090348,
+  "macs_removed": 0.7483988861512709,
+  "val_accuracy_before_finetuning": 0.1216
+}

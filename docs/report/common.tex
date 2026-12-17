@@ -1,0 +1,76 @@
+% Shared by report.tex and slides.tex: font, colours, icons, boxes, charts. XeLaTeX.
+\usepackage{fontspec}
+\setmainfont{NotoSans}[Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold,ItalicFont=*-Italic,BoldItalicFont=*-BoldItalic]
+\setsansfont{NotoSans}[Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold,ItalicFont=*-Italic,BoldItalicFont=*-BoldItalic]
+\setmonofont{NotoSansMono}[Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold,Scale=0.9]
+\usepackage{xcolor,graphicx,booktabs,tabularx,array,colortbl}
+\usepackage{fontawesome5}
+\usepackage{fvextra}
+\usepackage[most]{tcolorbox}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,backgrounds}
+
+% ---- colours: ink, one accent, and five series colours in a fixed order (checked for colour blindness)
+\definecolor{ink}{HTML}{1B1F27}      \definecolor{muted}{HTML}{5F6675}
+\definecolor{line}{HTML}{DDE1E8}     \definecolor{soft}{HTML}{F4F6FA}
+\definecolor{accent}{HTML}{1F5FBF}   \definecolor{good}{HTML}{0B7A33}
+\definecolor{warn}{HTML}{9A5B00}     \definecolor{bad}{HTML}{B3261E}
+\definecolor{cbase}{HTML}{257DE0}    \definecolor{chalf}{HTML}{F47230}
+\definecolor{cint}{HTML}{00B894}     \definecolor{cprune}{HTML}{F2A600}
+\definecolor{cdist}{HTML}{EE7FAC}
+
+% ---- small pieces
+\newcommand{\btn}[1]{\tcbox[on line,boxsep=0pt,left=4pt,right=4pt,top=1.5pt,bottom=1.5pt,arc=2pt,colback=accent,colframe=accent,coltext=white]{\footnotesize\bfseries #1}}
+\newcommand{\menu}[1]{\textbf{#1}}
+\newcommand{\code}[1]{\leavevmode{\ttfamily #1}}
+\newcommand{\yes}{\textcolor{good}{\faCheckCircle}}
+\newcommand{\no}{\textcolor{bad}{\faTimesCircle}}
+\newcommand{\half}{\textcolor{warn}{\faExclamationCircle}}
+\newcommand{\dotc}[1]{\textcolor{#1}{\rule[0.1ex]{1.3ex}{1.3ex}}}
+
+% ---- boxes: commands, tip, warning, "what you should see"
+\DefineVerbatimEnvironment{sh}{Verbatim}{fontsize=\footnotesize,breaklines,breakanywhere,breaksymbolleft={}}
+\tcbset{note/.style={enhanced,breakable,boxrule=0pt,leftrule=2.5pt,arc=1pt,left=7pt,right=7pt,top=4pt,bottom=4pt,fontupper=\small,before skip=6pt,after skip=8pt}}
+\newtcolorbox{cmd}{enhanced,breakable,boxrule=0.5pt,colback=soft,colframe=line,arc=2pt,left=7pt,right=7pt,top=2pt,bottom=2pt,before skip=5pt,after skip=7pt}
+\newtcolorbox{tip}{note,colback=accent!6,colframe=accent,before upper={\textcolor{accent}{\faLightbulb}\ \ }}
+\newtcolorbox{care}{note,colback=warn!8,colframe=warn,before upper={\textcolor{warn}{\faExclamationTriangle}\ \ }}
+\newtcolorbox{expect}{note,colback=good!7,colframe=good,before upper={\textcolor{good}{\faCheck}\ \ \textbf{Đúng khi:}\ \ }}
+
+% ---- architecture and flow drawings
+\tikzset{
+  node distance=7mm and 9mm,
+  box/.style={draw=line,fill=white,rounded corners=2pt,align=center,font=\footnotesize,inner sep=5pt,minimum height=9mm,text=ink},
+  hot/.style={box,draw=accent,fill=accent!7},
+  lane/.style={draw=line,fill=soft,rounded corners=3pt,inner sep=7pt},
+  lanet/.style={font=\scriptsize\bfseries,text=muted},
+  go/.style={-{Stealth[length=2mm]},draw=muted,line width=0.6pt},
+  lab/.style={font=\scriptsize,text=muted,fill=white,inner sep=1.5pt}}
+
+% ---- charts
+\pgfplotsset{
+  apollo/.style={
+    axis line style={draw=line},axis x line*=bottom,axis y line*=left,tick style={draw=none},
+    tick label style={font=\scriptsize,text=muted},label style={font=\scriptsize,text=muted},
+    title style={font=\footnotesize\bfseries,text=ink,align=left},
+    ymajorgrids,grid style={draw=line,line width=0.4pt},clip=false,
+    legend style={draw=none,fill=none,font=\scriptsize,text=ink,/tikz/every even column/.append style={column sep=7pt}},
+    /pgf/number format/dec sep={,},/pgf/number format/1000 sep={.},/pgf/number format/assume math mode=true,
+    xticklabel={\pgfmathprintnumber{\tick}},yticklabel={\pgfmathprintnumber{\tick}}},
+  conc/.style={apollo,xtick={0,1,2,3,4,5},xticklabels={1,2,4,8,16,32},xlabel={Số luồng gọi cùng lúc}}}
+\newcommand{\fivelines}[2]{% #1 batch, #2 column
+  \addplot[cbase,line width=1.1pt,mark=*,mark size=1.7pt] table[col sep=comma,x=i,y=#2]{gen/base-b#1.csv};
+  \addplot[chalf,line width=1.1pt,mark=square*,mark size=1.6pt] table[col sep=comma,x=i,y=#2]{gen/half-b#1.csv};
+  \addplot[cint,line width=1.1pt,mark=triangle*,mark size=2.1pt] table[col sep=comma,x=i,y=#2]{gen/int-b#1.csv};
+  \addplot[cprune,line width=1.1pt,mark=diamond*,mark size=2.1pt] table[col sep=comma,x=i,y=#2]{gen/prune-b#1.csv};
+  \addplot[cdist,line width=1.1pt,dashed,mark=o,mark size=2pt,mark options={solid}] table[col sep=comma,x=i,y=#2]{gen/dist-b#1.csv};}
+% One horizontal bar per model, same order and colours everywhere. #1 column, #2 label style, #3 axis options
+\newcommand{\modelbars}[2]{%
+  \begin{axis}[apollo,xbar,y dir=reverse,bar width=9pt,bar shift=0pt,ytick={0,1,2,3,4},yticklabels={Baseline FP32,FP16,INT8,Pruning,Distillation},
+    yticklabel style={font=\footnotesize,text=ink},ymajorgrids=false,xmajorgrids,xmin=0,enlarge y limits=0.15,
+    nodes near coords,every node near coord/.append style={font=\scriptsize,text=ink,anchor=west},point meta=x,#2]
+    \pgfplotsinvokeforeach{0/cbase,1/chalf,2/cint,3/cprune,4/cdist}{\onebar{#1}##1\relax}
+  \end{axis}}
+\def\onebar#1#2/#3\relax{\addplot[draw=none,fill=#3] table[col sep=comma,x=#1,y=i,restrict expr to domain={\thisrow{i}}{#2:#2}]{gen/bars.csv};}
+
+\input{gen/numbers.tex}

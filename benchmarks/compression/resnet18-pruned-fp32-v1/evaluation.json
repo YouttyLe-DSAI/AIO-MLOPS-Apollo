@@ -1,0 +1,23 @@
+{
+  "model_version_id": "resnet18-pruned-fp32-v1",
+  "precision": "FP32",
+  "top1_onnx": 0.9399,
+  "top1_tensorrt": 0.9399,
+  "agreement": 1.0,
+  "baseline_top1": 0.9485,
+  "per_class": {
+    "airplane": 0.956,
+    "automobile": 0.974,
+    "bird": 0.923,
+    "cat": 0.858,
+    "deer": 0.949,
+    "dog": 0.905,
+    "frog": 0.959,
+    "horse": 0.96,
+    "ship": 0.955,
+    "truck": 0.96
+  },
+  "onnx_bytes": 11190328,
+  "engine_bytes": 13237612,
+  "gpu": "NVIDIA L4"
+}

@@ -80,11 +80,11 @@ def action_cards(versions: list[dict], ctx: dict, power: str) -> str:
                           for k, (name, _) in portal.COMPRESS.items() if k != "all")
         full = len(done) == 4
         busy = ctx["compressing"]
-        q = "Tạo {v}?\n\nBật GPU L4, tạo model từ baseline, đo Top-1 rồi đăng ký vào MLflow. Khoảng $1/giờ; Distillation mất 2–3 giờ."
+        q = "Tạo {v}?\n\nBật GPU L4, tạo model từ baseline, đo Top-1 rồi đăng ký vào MLflow. Khoảng $1/giờ; Distillation mất khoảng 2 giờ."
         stop = off or (' disabled title="Đã có đủ các biến thể"' if full else ' disabled title="Đang tạo biến thể"' if busy else "")
         cards.append(card("layers", "Tạo biến thể", "Nén baseline: FP16, INT8, cắt tỉa, distillation",
-                          f'<form method="post" action="actions/compress" data-confirm="{esc(q)}"><select name="variant" aria-label="Biến thể">'
-                          f'{options}{"" if done else "<option value=all>Tất cả</option>"}</select>'
+                          f'<form method="post" action="actions/compress" data-confirm="{esc(q)}"><select name="variant" aria-label="Biến thể"{" disabled" if full else ""}>'
+                          f'{"<option>Đã có đủ 4 biến thể</option>" if full else options}{"" if done else "<option value=all>Tất cả</option>"}</select>'
                           f'<button class="btn"{stop}>{icon("layers")}<span>Tạo</span></button></form>'))
     select, any_ = version_select(versions, "rel-v", unusable)
     q = f"Release {{v}}?\n\nBuild TensorRT engine trên GPU L4 → ECR → gắn vào Triton (10–30 phút).{wait}"

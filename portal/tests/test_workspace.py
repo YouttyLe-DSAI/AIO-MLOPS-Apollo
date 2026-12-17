@@ -49,6 +49,15 @@ def with_baseline(client):  # noqa: F811
 
 # ------------------------------------------------------------------ variants
 
+def test_labels_of_close_points_do_not_overlap():
+    pts = [({"version": 2, "tags": {}}, 94.85, 7908), ({"version": 6, "tags": {}}, 95.01, 7727), ({"version": 5, "tags": {}}, 93.99, 25927),
+           ({"version": 4, "tags": {}}, 94.79, 60796)]
+    svg = portal.tradeoff_svg(pts, {}, 1100, 230, "x")
+    sides = dict(re.findall(r'text-anchor="(\w+)">(v\d)<', svg)[i][::-1] for i in range(4))
+    assert sides["v2"] != sides["v6"]
+    assert re.findall(r'class="yl"[^>]*>([^<]+)<', svg) == ["92%", "93%", "94%", "95%", "96%", "97%"]
+
+
 def test_missing_variants_can_be_built_from_their_tile(with_baseline):
     body = with_baseline.get("/", headers=AUTH).text
     plan = body[body.index('id="plan"'):body.index('id="versions"')]
@@ -57,6 +66,14 @@ def test_missing_variants_can_be_built_from_their_tile(with_baseline):
         model_version_id="resnet18-baseline-int8-v1", variant="baseline", target_precision="INT8", offline_top1_accuracy="0.94")})
     body = with_baseline.get("/", headers=AUTH).text
     assert 'name="variant" value="int8"' not in body and '<option value="int8" disabled>INT8 ✓ đã có' in body
+
+
+def test_the_variant_menu_says_when_nothing_is_left(with_baseline):
+    for n, (variant, precision) in enumerate((("baseline", "FP16"), ("baseline", "INT8"), ("pruned", "FP32"), ("distilled", "FP32")), 3):
+        with_baseline.state["versions"]["model_versions"].append({"version": str(n), "creation_timestamp": n, "status": "READY", "tags": tag_list(
+            model_version_id=f"resnet18-{variant}-{precision.lower()}-v1", variant=variant, target_precision=precision, offline_top1_accuracy="0.94")})
+    body = with_baseline.get("/", headers=AUTH).text
+    assert '<select name="variant" aria-label="Biến thể" disabled><option>Đã có đủ 4 biến thể</option></select>' in body
 
 
 def test_compress_is_dispatched_once(with_baseline, monkeypatch):
