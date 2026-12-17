@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +22,7 @@ MODELS = {  # macro prefix -> model_version_id
 
 def vn(x: float, digits: int = 0) -> str:
     """1234.5 -> 1.234,5 (Vietnamese number format)."""
+    x = Decimal(str(round(x, 6))).quantize(Decimal(1).scaleb(-digits), ROUND_HALF_UP)
     return f"{x:,.{digits}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
 
 
