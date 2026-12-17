@@ -34,16 +34,18 @@
 \divider{A. Kết quả}{Đã làm gì, đo thế nào, được gì}
 
 \begin{frame}{Đường đi của một model}
-\centering\begin{tikzpicture}[node distance=5mm and 6mm]
-\node[box](a){\textcolor{accent}{\faUpload}\\\textbf{Đăng ký}\\\scriptsize ONNX + meta};
+\centering\resizebox{\textwidth}{!}{\begin{tikzpicture}[node distance=5mm and 6mm]
+\node[box](x){\textcolor{accent}{\faImages}\\\textbf{Dữ liệu}\\\scriptsize 8 kiểm tra};
+\node[box,right=of x](y){\textcolor{accent}{\faFlask}\\\textbf{Train}\\\scriptsize 100 epoch};
+\node[box,right=of y](a){\textcolor{accent}{\faUpload}\\\textbf{Đăng ký}\\\scriptsize ONNX + meta};
 \node[box,right=of a](b){\textcolor{accent}{\faCompress}\\\textbf{Nén}\\\scriptsize 4 kiểu};
 \node[box,right=of b](c){\textcolor{accent}{\faRocket}\\\textbf{Release}\\\scriptsize TensorRT};
 \node[box,right=of c](d){\textcolor{accent}{\faServer}\\\textbf{Phục vụ}\\\scriptsize Triton, L4};
 \node[box,right=of d](e){\textcolor{accent}{\faTachometer*}\\\textbf{Đo}\\\scriptsize 12 cấu hình};
-\foreach \x/\y in {a/b,b/c,c/d,d/e}\draw[go](\x)--(\y);
-\node[hot,below=10mm of c,minimum width=95mm](m){\faDatabase\ \ \textbf{MLflow}: mọi version, số đo, file gốc};
-\foreach \x in {a,b,e}\draw[go](\x.south)--(\x.south|-m.north);
-\end{tikzpicture}\\[8pt]Mỗi bước là \textbf{một nút} trên Portal.
+\foreach \x/\y in {x/y,y/a,a/b,b/c,c/d,d/e}\draw[go](\x)--(\y);
+\node[hot,below=10mm of b,minimum width=145mm](m){\faDatabase\ \ \textbf{MLflow}: dữ liệu, mọi version, số đo, file gốc};
+\foreach \x in {x,y,a,b,e}\draw[go](\x.south)--(\x.south|-m.north);
+\end{tikzpicture}}\\[8pt]Mỗi bước là \textbf{một nút} trên Portal.
 \end{frame}
 
 \begin{frame}{Baseline: điểm xuất phát}
@@ -120,7 +122,7 @@ Vừa cắt xong chỉ đúng \textbf{\pruneValBefore{} \%}, gần như đoán b
 \begin{tabularx}{\textwidth}{@{}Ll@{}}\toprule Bạn cần & Chọn\\\midrule
 Nhanh nhất & \dotc{cint} \textbf{INT8}\\Không đổi độ chính xác, làm nhanh trong 5 phút & \dotc{chalf} \textbf{FP16}\\
 Ít tham số, ít phép tính & \dotc{cprune} \textbf{Pruning}\\Model nhỏ đoán đúng hơn & \dotc{cdist} \textbf{Distillation}, khi có thầy giỏi hơn hẳn\\\bottomrule\end{tabularx}\\[10pt]
-\vi{Giới hạn: một seed, một dataset ảnh nhỏ, một loại GPU. Chưa thử kết hợp các cách.}
+\vi{Giới hạn: một dataset ảnh nhỏ, một loại GPU. Train lại baseline cùng seed lệch 0,33 điểm \%. Chưa thử kết hợp các cách.}
 \end{frame}
 
 \divider{B. Cách dùng}{Chỉ cần trình duyệt và một tài khoản}
@@ -133,10 +135,22 @@ Nhanh nhất & \dotc{cint} \textbf{INT8}\\Không đổi độ chính xác, làm 
 
 \begin{frame}{Mỗi việc một nút}
 \begin{tabularx}{\textwidth}{@{}Llll@{}}\toprule Tôi muốn & Bấm & Thời gian & Chi phí\\\midrule
+\faImages\ \ Kiểm tra dữ liệu & \btn{Kiểm tra} & 2 phút & 0\\\faFlask\ \ Train baseline & \btn{Train} & 8 hoặc 50 phút & \textasciitilde\$1/giờ\\
 \faUpload\ \ Đưa model lên & \btn{Đăng ký} & 1 phút & 0\\\faCompress\ \ Nén baseline & \btn{Tạo} & 5 phút – 2 giờ & \textasciitilde\$1/giờ\\
 \faRocket\ \ Gắn vào Triton & \btn{Đưa lên} & 10–30 phút & \textasciitilde\$1/giờ\\\faTachometer*\ \ Đo tốc độ & \btn{Đo} & 30 phút & \textasciitilde\$1\\
 \faPowerOff\ \ Gọi thử & \btn{Bật Triton} / \btn{Tắt Triton} & 10 phút & \textasciitilde\$1/giờ\\\bottomrule\end{tabularx}\\[8pt]
 \textcolor{accent}{\faLightbulb}\ Đường ngắn nhất: \textbf{Đăng ký}, rồi \textbf{Đo}. Bước Đo tự làm phần còn lại.
+\end{frame}
+
+\begin{frame}{Dữ liệu và training}
+\includegraphics[width=\textwidth]{img/training.png}\\[6pt]
+\small\textbf{Dữ liệu:} không đạt 8/8 thì không lưu\quad\textbf{Cổng chất lượng:} Top-1 $\geq$ 94 \% và không thấp hơn baseline quá 0,5 điểm \%
+\end{frame}
+
+\begin{frame}{Train: thử trước, chạy đủ sau}
+\begin{tabularx}{\textwidth}{@{}lLL@{}}\toprule & \textbf{Chạy thử} & \textbf{Đầy đủ}\\\midrule
+Epoch & 3 & 100\\Thời gian & khoảng 8 phút & khoảng 50 phút\\Lần chạy 17/12 & Top-1 66,71 \% & Top-1 94,52 \%, qua cổng, thành version 7\\Đăng ký & không & có, nếu qua cổng\\\bottomrule\end{tabularx}\\[10pt]
+\textcolor{warn}{\faExclamationTriangle}\ Đừng train nhiều seed rồi giữ seed có Top-1 test cao nhất: đó là chọn theo tập test.
 \end{frame}
 
 \begin{frame}[fragile]{Thêm model: cần hai file}
@@ -171,6 +185,7 @@ offline_top1_accuracy: 0.9485
 curl -fsSLO https://portal.3-39-32-158.sslip.io/apollo.py
 python3 apollo.py login
 python3 apollo.py versions
+python3 apollo.py train trial
 python3 apollo.py compress int8
 python3 apollo.py benchmark 4 --watch
 python3 apollo.py log
@@ -191,7 +206,7 @@ Smoke test đỏ & kiểm tra chuẩn hoá ảnh và Top-1 đã khai\\Sửa mode
 \centering\resizebox{.98\textwidth}{!}{\begin{tikzpicture}[node distance=6mm and 12mm]
 \node[hot](p){\faWindowMaximize\ \textbf{Portal}};\node[box,right=14mm of p](ga){\faGithub\ \textbf{GitHub Actions}};
 \node[box,right=16mm of ga](go){\faCodeBranch\ \textbf{Repo GitOps}};\node[box,right=14mm of go](ar){\faSync\ \textbf{Argo CD}};
-\node[box,below=14mm of ga](jb){\faCogs\ \textbf{Job nén, build}\\\scriptsize GPU L4};\node[box,below=14mm of go](bj){\faTachometer*\ \textbf{Job đo}\\\scriptsize máy riêng};
+\node[box,below=14mm of ga](jb){\faCogs\ \textbf{Job train, nén, build}\\\scriptsize GPU L4};\node[box,below=14mm of go](bj){\faTachometer*\ \textbf{Job đo}\\\scriptsize máy riêng};
 \node[hot,below=14mm of ar](tr){\faServer\ \textbf{Triton}\\\scriptsize GPU L4};\node[box,below=14mm of p](ml){\faDatabase\ \textbf{MLflow}};
 \draw[go](p)--node[lab,above]{bấm}(ga);\draw[go](ga)--node[lab,above]{ghi tag}(go);\draw[go](go)--(ar);\draw[go](ar)--(tr);\draw[go](ga)--(jb);\draw[go](ga.south east)--(bj.north west);
 \draw[go](bj)--node[lab,above]{gửi ảnh}(tr);\draw[go](jb)--(ml);\draw[go](ml)--(p);\draw[go](bj.south)--++(0,-5mm)-|node[lab,pos=.25,below]{số đo}(ml.south);
@@ -231,7 +246,7 @@ git fetch origin && git switch -c feat/ten-viec origin/main
 git push -u origin HEAD && gh pr create
 \end{sh}
 \end{cmd}
-\begin{tabularx}{\textwidth}{@{}lL@{}}\toprule Merge thư mục & Thì\\\midrule\code{portal/} & tự deploy sau khoảng 5 phút\\\code{src/compression/} & dùng ngay ở lần Tạo sau\\
+\begin{tabularx}{\textwidth}{@{}lL@{}}\toprule Merge thư mục & Thì\\\midrule\code{portal/} & tự deploy sau khoảng 5 phút\\\code{src/} & dùng ngay ở lần Train hoặc Tạo sau\\
 \code{infra/release}, \code{infra/benchmark} & dùng ngay ở lần Release hoặc Đo sau\\\code{infra/terraform/} & \textbf{không} tự chạy, phải plan rồi apply\\\bottomrule\end{tabularx}
 \end{frame}
 
@@ -242,7 +257,7 @@ git push -u origin HEAD && gh pr create
 
 \begin{frame}{Đã xong gì, còn gì}
 \begin{tabularx}{\textwidth}{@{}lL@{}}\yes & 5 nhóm model, đo đủ 12 cấu hình, số liệu truy vết được\\\yes & Calibration không dùng tập test; pruning có số tham số trước và sau\\
-\yes & Portal, dòng lệnh, report, slides\\\half & Chưa có người ngoài chạy lại từ đầu theo hướng dẫn\\\half & Chưa thử kết hợp pruning với INT8; mỗi model mới train một seed\end{tabularx}
+\yes & Luồng dữ liệu và training chạy trên cluster, có cổng chất lượng\\\yes & Portal, dòng lệnh, report, slides\\\half & Chưa có người ngoài chạy lại từ đầu theo hướng dẫn\\\half & Chưa thử kết hợp pruning với INT8; pruning và distillation mới train một seed\end{tabularx}
 \end{frame}
 
 \begin{frame}[plain]\vfill{\Huge\bfseries Cảm ơn}\\[10pt]

@@ -57,20 +57,22 @@ Model & Top-1 & So với baseline & Tối đa (ảnh/s) & Nhanh gấp & p95, 1 �
 % =====================================================================
 \part*{Phần A. Kết quả}
 \section{Hệ thống làm gì}
-Một model đi qua năm bước. Mỗi bước là một nút trên trang web \textbf{Model Portal}, và mọi kết quả đều quay về MLflow.
+Một model đi qua bảy bước. Mỗi bước là một nút trên trang web \textbf{Model Portal}, và mọi kết quả đều quay về MLflow.
 
 \begin{figure}[H]\centering
-\begin{tikzpicture}[node distance=5mm and 6mm]
-\node[box](a){\textcolor{accent}{\faUpload}\\\textbf{1. Đăng ký}\\\vi{model.onnx}\\\vi{+ meta.yaml}};
-\node[box,right=of a](b){\textcolor{accent}{\faCompress}\\\textbf{2. Tạo biến thể}\\\vi{FP16, INT8,}\\\vi{pruning, KD}};
-\node[box,right=of b](c){\textcolor{accent}{\faRocket}\\\textbf{3. Release}\\\vi{build engine}\\\vi{TensorRT}};
-\node[box,right=of c](d){\textcolor{accent}{\faServer}\\\textbf{4. Phục vụ}\\\vi{Triton trên}\\\vi{GPU L4}};
-\node[box,right=of d](e){\textcolor{accent}{\faTachometer*}\\\textbf{5. Đo}\\\vi{tốc độ, độ trễ,}\\\vi{Top-1, VRAM}};
-\foreach \x/\y in {a/b,b/c,c/d,d/e}\draw[go](\x)--(\y);
-\node[hot,below=9mm of c,minimum width=132mm](m){\faDatabase\ \ \textbf{MLflow}: mọi version, số đo và file gốc};
-\foreach \x in {a,b,e}\draw[go](\x.south)--(\x.south|-m.north);
-\end{tikzpicture}
-\caption{Đường đi của một model. Bước 2 không bắt buộc.}
+\resizebox{\textwidth}{!}{\begin{tikzpicture}[node distance=5mm and 6mm]
+\node[box](x){\textcolor{accent}{\faImages}\\\textbf{1. Dữ liệu}\\\vi{chia tập,}\\\vi{8 kiểm tra}};
+\node[box,right=of x](y){\textcolor{accent}{\faFlask}\\\textbf{2. Train}\\\vi{ResNet-18,}\\\vi{100 epoch}};
+\node[box,right=of y](a){\textcolor{accent}{\faUpload}\\\textbf{3. Đăng ký}\\\vi{model.onnx}\\\vi{+ meta.yaml}};
+\node[box,right=of a](b){\textcolor{accent}{\faCompress}\\\textbf{4. Tạo biến thể}\\\vi{FP16, INT8,}\\\vi{pruning, KD}};
+\node[box,right=of b](c){\textcolor{accent}{\faRocket}\\\textbf{5. Release}\\\vi{build engine}\\\vi{TensorRT}};
+\node[box,right=of c](d){\textcolor{accent}{\faServer}\\\textbf{6. Phục vụ}\\\vi{Triton trên}\\\vi{GPU L4}};
+\node[box,right=of d](e){\textcolor{accent}{\faTachometer*}\\\textbf{7. Đo}\\\vi{tốc độ, độ trễ,}\\\vi{Top-1, VRAM}};
+\foreach \x/\y in {x/y,y/a,a/b,b/c,c/d,d/e}\draw[go](\x)--(\y);
+\node[hot,below=9mm of b,minimum width=180mm](m){\faDatabase\ \ \textbf{MLflow}: version dữ liệu, mọi model, số đo và file gốc};
+\foreach \x in {x,y,a,b,e}\draw[go](\x.south)--(\x.south|-m.north);
+\end{tikzpicture}}
+\caption{Đường đi của một model. Bước 4 không bắt buộc. Model train ở nơi khác thì vào thẳng bước 3.}
 \end{figure}
 
 GPU chỉ bật khi có việc và tự tắt sau khoảng 10 phút rảnh, nên lúc không dùng thì không tốn tiền GPU.
@@ -128,7 +130,7 @@ Baseline chạm trần từ khoảng 16 luồng: tăng lên 32 luồng không nh
 \begin{itemize}
 \item \textbf{FP16, INT8:} gần như giữ nguyên.
 \item \textbf{Pruning:} \pruneDelta{} điểm \%, tức mất khoảng 86 ảnh trên 10.000. Lớp ``cat'' vốn khó nhất giảm từ khoảng 89 \% còn 85,8 \%.
-\item \textbf{Distillation:} \distDelta{} điểm \%, tức 16 ảnh trên 10.000. Sai số thống kê của một phép đo 10.000 ảnh là khoảng $\pm$0,4 điểm \%, nên phải coi là \textbf{ngang baseline}. Lý do dễ hiểu: thầy (94,38 \%) không giỏi hơn baseline nên không có nhiều để dạy.
+\item \textbf{Distillation:} \distDelta{} điểm \%, tức 16 ảnh trên 10.000. Sai số thống kê của một phép đo 10.000 ảnh là khoảng $\pm$0,4 điểm \%, và riêng việc train lại baseline đã lệch 0,33 điểm \%, nên phải coi là \textbf{ngang baseline}. Lý do dễ hiểu: thầy (94,38 \%) không giỏi hơn baseline nên không có nhiều để dạy.
 \end{itemize}
 
 \subsection{Bộ nhớ GPU}
@@ -145,7 +147,8 @@ Tăng độ chính xác của model nhỏ & \textbf{Distillation} & Chỉ đáng
 
 \medskip\textbf{Giới hạn của kết quả này}
 \begin{itemize}
-\item Mỗi model chỉ train một lần (một seed), trên CIFAR-10 ảnh 32$\times$32 và một loại GPU. Đừng suy ra con số cho model hay ảnh lớn hơn.
+\item Kết quả chỉ có trên CIFAR-10 ảnh 32$\times$32 và một loại GPU. Đừng suy ra con số cho model hay ảnh lớn hơn.
+\item Pruning và Distillation chỉ train một lần (một seed). Baseline thì đã train lại trên L4 với cùng công thức, cùng seed 42: được 94,52 \%, thấp hơn bản gốc (train trên H100) 0,33 điểm \%. Vì vậy chênh lệch cỡ đó giữa hai model train riêng chưa đủ để kết luận cái nào tốt hơn.
 \item Baseline chạy FP32 đúng chuẩn (tắt chế độ TF32 tăng tốc của GPU). Vì vậy con số ``nhanh gấp'' là so với FP32 chuẩn.
 \item Baseline đo ngày 23/11, bốn bản còn lại đo ngày 17/12, cùng loại GPU và cùng phiên bản phần mềm. Distillation có cùng kiến trúc với baseline nên là phép đối chứng: hai lần đo cho \baseMax{} và \distMax{} ảnh/s.
 \item Hai lần đo khác nhau của cùng một model có thể lệch khoảng 5 \%: FP16 đo hai lần trong ngày 17/12 cho 34.863 rồi \halfMax{} ảnh/s (bảng dùng lần sau). Chênh lệch nhỏ hơn mức này không có ý nghĩa.
@@ -166,6 +169,8 @@ Tăng độ chính xác của model nhỏ & \textbf{Distillation} & Chỉ đáng
 
 \begin{tabularx}{\textwidth}{@{}P{38mm}LP{26mm}P{22mm}@{}}\toprule
 Tôi muốn & Bấm & Thời gian & GPU\\\midrule
+Kiểm tra dữ liệu & \menu{Dữ liệu} $\to$ \btn{Kiểm tra} & khoảng 2 phút & không cần\\
+Train lại baseline & \menu{Train baseline} $\to$ \btn{Train} & 8 phút (thử) hoặc 50 phút (đủ) & \textasciitilde\$1/giờ\\
 Đưa model của mình lên & \menu{Thêm model} $\to$ \btn{Đăng ký} & dưới 1 phút & không cần\\
 Nén baseline & \menu{Tạo biến thể} $\to$ \btn{Tạo} & 5 phút tới 2 giờ & \textasciitilde\$1/giờ\\
 Thay model Triton đang gắn & \menu{Đưa lên Triton} $\to$ \btn{Đưa lên} & 10–30 phút & \textasciitilde\$1/giờ\\
@@ -176,6 +181,25 @@ Gọi thử model & \menu{Triton} $\to$ \btn{Bật Triton} & khoảng 10 phút &
 \begin{tip}\textbf{Đường ngắn nhất:} thêm model rồi bấm \btn{Đo} luôn. Bước Đo tự build engine, bật Triton, đo, ghi kết quả rồi tắt GPU.\end{tip}
 
 \section{Làm từng việc}
+\subsection{Kiểm tra dữ liệu}
+Thẻ \menu{Dữ liệu}, bấm \btn{Kiểm tra}. Hệ thống tải CIFAR-10, chia 45.000 ảnh train, 5.000 validation, 10.000 test, rồi chạy 8 phép kiểm tra: đủ ảnh, các lớp đều nhau, không ảnh trống, chia không trùng, validation đều các lớp, calibration chỉ lấy từ train, không có ảnh giống hệt nhau ở hai tập, mean/std khớp.
+\begin{expect}mục \menu{Dữ liệu và training} hiện \code{cifar10-v1} với \emph{8/8 kiểm tra đạt}. Một phép không đạt thì không lưu gì. Dữ liệu không đổi thì giữ version cũ.\end{expect}
+
+\subsection{Train baseline}\label{sec:train}
+Thẻ \menu{Train baseline}: chọn chế độ và seed, bấm \btn{Train}.
+
+\begin{tabularx}{\textwidth}{@{}P{24mm}P{40mm}L@{}}\toprule
+Chế độ & Thời gian (kể cả bật GPU) & Kết quả\\\midrule
+Chạy thử & khoảng 8 phút & 3 epoch, chỉ để chắc rằng luồng chạy được. Không đăng ký\\
+Đầy đủ & khoảng 50 phút & 100 epoch. Qua \emph{cổng chất lượng} thì tự đăng ký thành version mới\\\bottomrule
+\end{tabularx}
+
+\textbf{Cổng chất lượng:} Top-1 ít nhất 94 \%, và không thấp hơn baseline đang dùng quá 0,5 điểm \%. Không qua thì số đo vẫn nằm trong MLflow, nhưng model không được đăng ký.
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{img/training.png}
+\caption{Mục \emph{Dữ liệu và training} trên Portal, sau lần train đầy đủ ngày 17/12. Model này là version 7 (\code{resnet18-baseline-fp32-v2}), chưa đo tốc độ.}\end{figure}
+\begin{care}Đừng train nhiều seed rồi chỉ giữ seed có Top-1 test cao nhất. Làm vậy là chọn model theo tập test, con số sẽ đẹp hơn thực tế.\end{care}
+\vi{Các biến thể nén vẫn tạo từ baseline cũ. Muốn nén baseline mới, sửa \code{configs/compression.yaml} (mục \ref{sec:change}).}
+
 \subsection{Thêm model của bạn}\label{sec:add}
 Chuẩn bị hai file:
 \begin{itemize}
@@ -254,6 +278,8 @@ curl -fsSLO https://portal.3-39-32-158.sslip.io/apollo.py
 python3 apollo.py login            # nhập tài khoản MLflow
 python3 apollo.py status           # Triton, GPU, việc đang chạy, chi phí mỗi giờ
 python3 apollo.py versions         # các version và số đo
+python3 apollo.py training         # version dữ liệu và các lần train
+python3 apollo.py train trial      # train thử 3 epoch;  full để train đủ
 python3 apollo.py compress int8    # tạo bản INT8
 python3 apollo.py benchmark 4 --watch   # đo version 4, đợi tới khi xong
 python3 apollo.py log              # log của lần chạy gần nhất
@@ -387,13 +413,15 @@ CI xanh và có người duyệt thì merge. Sau khi merge vào \code{main}:
 \begin{tabularx}{\textwidth}{@{}P{44mm}LL@{}}\toprule
 Thư mục & Điều gì xảy ra & Thử trên máy bạn\\\midrule
 \code{portal/} & Tự build và deploy, khoảng 5 phút & \code{cd portal}, rồi \code{uv run -{}-with-requirements requirements.txt -{}-with pytest python -m pytest -q tests}\\
+\code{src/dataset/}, \code{src/baseline/} & Dùng ngay ở lần Kiểm tra dữ liệu hoặc Train sau & \code{pytest -q tests/test\_data\_training.py}\\
 \code{src/compression/} & Dùng ngay ở lần Tạo biến thể sau & \code{pytest -q tests/test\_compression.py}\\
 \code{infra/release}, \code{infra/benchmark} & Dùng ngay ở lần Release hoặc Đo sau & \code{bash -n} và \code{python3 -m py\_compile}\\
 \code{infra/terraform/} & \textbf{Không} tự chạy: phải plan rồi apply & \code{terraform fmt -check -recursive}\\
 \code{docs/report/} & Tự build lại hai file PDF & xem \code{docs/report/README.md}\\\bottomrule
 \end{tabularx}
 
-\subsection{Train lại baseline}
+\subsection{Train trên máy của bạn}
+Trên cluster thì chỉ cần một nút (mục \ref{sec:train}). Trên máy có GPU riêng:
 \begin{cmd}
 \begin{sh}
 python3 -m venv .venv && source .venv/bin/activate      # Python 3.12, GPU NVIDIA có CUDA 12.4
@@ -419,7 +447,7 @@ Merge vào \code{main}, rồi chạy \code{python3 apollo.py compress pruned}.
 \begin{tabularx}{\textwidth}{@{}LP{44mm}L@{}}\toprule
 Khoản & Giá & Khi nào tính\\\midrule
 Phần nền (EKS, 2 máy hệ thống, mạng, ổ đĩa) & khoảng \$5/ngày & luôn luôn\\
-GPU L4 (g6.xlarge) & \$0,99/giờ & khi nén, build, đo hoặc bật Triton\\
+GPU L4 (g6.xlarge) & \$0,99/giờ & khi train, nén, build, đo hoặc bật Triton\\
 Máy gửi tải (c6i.2xlarge) & khoảng \$0,38/giờ & khi đo\\\bottomrule
 \end{tabularx}
 

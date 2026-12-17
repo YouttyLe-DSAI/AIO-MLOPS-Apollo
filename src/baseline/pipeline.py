@@ -75,7 +75,7 @@ def main() -> None:
     c["split_seed"] = data["seed"]
     versions = registered(rules["registered_model"])
     current = next((v for v in versions if v.tags.get("model_version_id") == rules["reference"]), None)
-    if current is None and args.mode == "full":  # before two hours of GPU, not after
+    if current is None and args.mode == "full":  # before paying for the GPU, not after
         raise SystemExit(f"{rules['reference']} is not registered: there is nothing to compare a new baseline with")
 
     say(f"== 2/5 train {c['model']}, {c['epochs']} epochs, seed {c['seed']}")
