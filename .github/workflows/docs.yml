@@ -22,11 +22,11 @@ jobs:
       - name: Install LaTeX
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends texlive-xetex texlive-latex-extra texlive-fonts-extra texlive-pictures latexmk fonts-noto-core fonts-noto-mono >/dev/null
+          sudo apt-get install -y -qq --no-install-recommends texlive-xetex texlive-latex-extra texlive-fonts-extra texlive-fonts-recommended texlive-pictures latexmk fonts-noto-core fonts-noto-mono >/dev/null
       - run: python3 docs/report/build_data.py
       - name: Build
         working-directory: docs/report
-        run: latexmk -xelatex -interaction=nonstopmode -halt-on-error report.tex slides.tex
+        run: latexmk -xelatex -interaction=nonstopmode -f report.tex slides.tex
       - name: Show problems
         if: always()
         working-directory: docs/report

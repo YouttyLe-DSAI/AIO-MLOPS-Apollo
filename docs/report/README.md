@@ -13,7 +13,7 @@
 **Build trên máy** (Ubuntu):
 
 ```bash
-sudo apt install texlive-xetex texlive-latex-extra texlive-fonts-extra texlive-pictures latexmk fonts-noto-core fonts-noto-mono
+sudo apt install texlive-xetex texlive-latex-extra texlive-fonts-extra texlive-fonts-recommended texlive-pictures latexmk fonts-noto-core fonts-noto-mono
 python3 docs/report/build_data.py
 cd docs/report && latexmk -xelatex report.tex slides.tex
 ```
