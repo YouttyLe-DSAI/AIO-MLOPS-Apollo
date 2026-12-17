@@ -406,7 +406,7 @@ def summarize(rows: list[dict]) -> list[dict]:
 
 
 def gpu_info() -> dict:
-    code, body = http_get(f"{MIMIR}/api/v1/query?" + urllib.parse.urlencode({"query": "DCGM_FI_DEV_GPU_TEMP_CELSIUS"}))
+    code, body = http_get(f"{MIMIR}/api/v1/query?" + urllib.parse.urlencode({"query": 'DCGM_FI_DEV_GPU_TEMP_CELSIUS{exported_namespace="serving"}'}))
     try:
         labels = json.loads(body)["data"]["result"][0]["metric"] if code == 200 else {}
     except (IndexError, KeyError, ValueError):
