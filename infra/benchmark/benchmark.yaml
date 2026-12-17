@@ -26,7 +26,9 @@ runtime_metrics:
   # GPU columns come from Mimir (DCGM exporter 4.x names; scrape interval 15 s, so each >= 15 s
   # Benchmark run window holds at least one sample). Triton columns come from Triton's own
   # counters scraped right before and after each Benchmark run (exact per-run deltas).
+  # Only the GPU Triton runs on (exported_namespace = the namespace of the pod using the GPU): another L4 may be
+  # training or building an Engine at the same time.
   query_delay_s: 30                    # wait after the matrix so the last window's samples are in Mimir
   queries:
-    gpu_vram_peak_mib: max(max_over_time(DCGM_FI_DEV_FB_USED_BYTES[$range])) / 1048576
-    gpu_util_mean_pct: 100 * max(avg_over_time(DCGM_FI_DEV_GPU_UTIL_RATIO[$range]))
+    gpu_vram_peak_mib: max(max_over_time(DCGM_FI_DEV_FB_USED_BYTES{exported_namespace="serving"}[$range])) / 1048576
+    gpu_util_mean_pct: 100 * max(avg_over_time(DCGM_FI_DEV_GPU_UTIL_RATIO{exported_namespace="serving"}[$range]))
